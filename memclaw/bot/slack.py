@@ -22,6 +22,7 @@ from .inbound import TRANSCRIPTION_FAILED, Inbound, is_allowed, save_media
 
 # Image MIME types we handle
 _IMAGE_MIMES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"}
+_PDF_MIMES = {"application/pdf"}
 
 _MIME_TO_EXT = {
     "image/jpeg": ".jpg",
@@ -35,6 +36,7 @@ _MIME_TO_EXT = {
     "audio/x-m4a": ".m4a",
     "audio/wav": ".wav",
     "audio/webm": ".webm",
+    "application/pdf": ".pdf",
 }
 
 
@@ -109,9 +111,10 @@ class SlackBot:
         # Strip bot mention from text (e.g. "<@U123ABC> hello" → "hello")
         text = self._strip_mention(event.get("text", ""))
 
-        # Check if there are image files attached
+        # Check if there are image / audio / PDF files attached
         image_files = [f for f in files if f.get("mimetype", "") in _IMAGE_MIMES]
         audio_files = [f for f in files if f.get("mimetype", "").startswith("audio/")]
+        pdf_files = [f for f in files if f.get("mimetype", "") in _PDF_MIMES]
 
         if not files and text.lower() == "/new":
             await thread.reply(await self.inbound.new_conversation(channel))
@@ -119,6 +122,8 @@ class SlackBot:
             await self._handle_image(thread, text, image_files[0])
         elif audio_files:
             await self._handle_audio(thread, audio_files[0])
+        elif pdf_files:
+            await self._handle_pdf(thread, text, pdf_files[0])
         elif text:
             await self._handle_text(thread, text)
         else:
@@ -177,6 +182,30 @@ class SlackBot:
         logger.info("Transcribed Slack audio: {t}", t=text)
 
         await self._answer(thread, await self.inbound.voice_prompt(text))
+
+    async def _handle_pdf(self, thread: _Thread, caption: str, file_info: dict):
+        file_name = file_info.get("name", "document.pdf")
+        logger.info("Slack PDF from {u}: {f}", u=mask_user_id(thread.user), f=file_name)
+
+        size = file_info.get("size")
+        if err := self.inbound.pdf_size_error(size if isinstance(size, int) else None):
+            await thread.reply(err)
+            return
+
+        pdf_bytes = await self._download_slack_file(file_info)
+        if pdf_bytes is None:
+            await thread.reply("Sorry, I couldn't download that PDF.")
+            return
+
+        result = self.inbound.read_pdf(pdf_bytes)
+        if result.error:
+            await thread.reply(result.error)
+            return
+
+        prompt = await self.inbound.pdf_prompt(
+            result.text, filename=file_name, caption=caption, truncated=result.truncated,
+        )
+        await self._answer(thread, prompt)
 
     async def _answer(self, thread: _Thread, prompt: str, *, image: tuple[bytes, str] | None = None):
         response_text, found_images = await self.inbound.ask(prompt, chat_id=thread.channel, image=image)
