@@ -99,11 +99,14 @@ def _create_schema(db: sqlite3.Connection) -> None:
                 description TEXT NOT NULL,
                 caption TEXT,
                 embedding BLOB,
-                created_at TEXT DEFAULT (datetime('now'))
+                created_at TEXT DEFAULT (datetime('now')),
+                kind TEXT NOT NULL DEFAULT 'image',
+                filename TEXT
             )
         """)
 
     _migrate_telegram_images(db)
+    _ensure_media_columns(db)
 
 
 def _migrate_telegram_images(db: sqlite3.Connection) -> None:
@@ -123,9 +126,20 @@ def _migrate_telegram_images(db: sqlite3.Connection) -> None:
         """)
 
 
+def _ensure_media_columns(db: sqlite3.Connection) -> None:
+    """Add kind/filename on databases created before PDFs were stored here."""
+    cols = {row[1] for row in db.execute("PRAGMA table_info(platform_images)")}
+    if "kind" not in cols:
+        db.execute(
+            "ALTER TABLE platform_images ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'"
+        )
+    if "filename" not in cols:
+        db.execute("ALTER TABLE platform_images ADD COLUMN filename TEXT")
+
+
 def _image_dict(row: tuple, score: float | None = None) -> dict:
-    """(id, platform, media_ref, description, caption, created_at, ...)
-    as the dict the bots send images from."""
+    """(id, platform, media_ref, description, caption, created_at, kind, filename, ...)
+    as the dict the bots send images and PDFs from."""
     return {
         "id": row[0],
         "platform": row[1],
@@ -134,6 +148,8 @@ def _image_dict(row: tuple, score: float | None = None) -> dict:
         "description": row[3],
         "caption": row[4],
         "created_at": row[5],
+        "kind": row[6],
+        "filename": row[7],
         "score": score,
     }
 
@@ -352,68 +368,26 @@ class MemoryIndex:
     # ------------------------------------------------------------------
 
     async def store_platform_image(
-        self,
-        platform: str,
-        media_ref: str,
-        description: str,
-        caption: str | None = None,
-    ):
-        """Store an image reference for any platform (telegram, whatsapp, slack, etc.)."""
-        embedding = await self.get_embedding(description)
-        self.db.execute(
-            "INSERT INTO platform_images (platform, media_ref, description, caption, embedding) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (platform, media_ref, description, caption, self.serialize_embedding(embedding)),
+        self, platform: str, media_ref: str, description: str, caption: str | None = None,
+        *, kind: str = "image", filename: str | None = None,
+    ) -> int:
+        """Store an image or PDF reference and return its id. A repeated PDF keeps the same id."""
+        return await _store_media(
+            self, platform, media_ref, description, caption, kind_name=(kind, filename),
         )
-        self.db.commit()
 
     def search_platform_images(
-        self,
-        query_embedding: np.ndarray,
-        limit: int = 5,
-        platform: str | None = None,
+        self, query_embedding: np.ndarray, limit: int = 5, platform: str | None = None,
+        *, kind: str = "image",
     ) -> list[dict]:
-        """Vector search over stored images. Optionally filter by platform."""
-        if platform:
-            rows = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at, embedding "
-                "FROM platform_images WHERE embedding IS NOT NULL AND platform = ?",
-                (platform,),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at, embedding "
-                "FROM platform_images WHERE embedding IS NOT NULL"
-            ).fetchall()
+        """Vector search over stored images or PDFs, optionally one platform."""
+        return _search_media(self, query_embedding, limit, platform, kind)
 
-        if not rows:
-            return []
-
-        results = []
-        for row in rows:
-            stored_emb = self.deserialize_embedding(row[6])
-            similarity = float(
-                np.dot(query_embedding, stored_emb)
-                / (np.linalg.norm(query_embedding) * np.linalg.norm(stored_emb) + 1e-8)
-            )
-            results.append(_image_dict(row, score=similarity))
-
-        results.sort(key=lambda x: x["score"], reverse=True)
-        return results[:limit]
-
-    def get_platform_images(self, ids: list[int], platform: str | None = None) -> list[dict]:
-        """Stored images by id, in the order given; ids that don't exist
-        (or belong to another platform) are left out."""
-        found = {}
-        for image_id in ids:
-            row = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at "
-                "FROM platform_images WHERE id = ? AND (? IS NULL OR platform = ?)",
-                (image_id, platform, platform),
-            ).fetchone()
-            if row is not None:
-                found[row[0]] = _image_dict(row)
-        return list(found.values())
+    def get_platform_images(
+        self, ids: list[int], platform: str | None = None, *, kind: str = "image",
+    ) -> list[dict]:
+        """Stored images or PDFs by id, in order. Other kinds and platforms are left out."""
+        return _get_media(self, ids, platform, kind)
 
     # ------------------------------------------------------------------
     # Stats
@@ -422,7 +396,9 @@ class MemoryIndex:
     def get_stats(self) -> dict:
         chunks = self.db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         files = self.db.execute("SELECT COUNT(*) FROM file_meta").fetchone()[0]
-        images = self.db.execute("SELECT COUNT(*) FROM platform_images").fetchone()[0]
+        images = self.db.execute(
+            "SELECT COUNT(*) FROM platform_images WHERE kind = 'image'"
+        ).fetchone()[0]
         return {"chunks": chunks, "files": files, "images": images}
 
     def status_rows(self) -> list[tuple[str, object]]:
@@ -436,3 +412,80 @@ class MemoryIndex:
 
     def close(self):
         self.db.close()
+
+
+async def _store_media(
+    index: MemoryIndex, platform: str, media_ref: str, description: str,
+    caption: str | None, *, kind_name: tuple[str, str | None],
+) -> int:
+    kind, filename = kind_name
+    if kind == "pdf":
+        existing = index.db.execute(
+            "SELECT id FROM platform_images WHERE platform = ? AND media_ref = ? AND kind = ?",
+            (platform, media_ref, kind),
+        ).fetchone()
+        if existing is not None:
+            return int(existing[0])
+    embedding = await index.get_embedding(description)
+    cursor = index.db.execute(
+        "INSERT INTO platform_images "
+        "(platform, media_ref, description, caption, embedding, kind, filename) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (platform, media_ref, description, caption, index.serialize_embedding(embedding), kind, filename),
+    )
+    index.db.commit()
+    row_id = cursor.lastrowid
+    if row_id is None:
+        raise RuntimeError("platform_images insert did not return an id")
+    return row_id
+
+
+def _search_media(
+    index: MemoryIndex,
+    query_embedding: np.ndarray,
+    limit: int,
+    platform: str | None,
+    kind: str,
+) -> list[dict]:
+    if platform:
+        rows = index.db.execute(
+            "SELECT id, platform, media_ref, description, caption, created_at, "
+            "kind, filename, embedding FROM platform_images "
+            "WHERE embedding IS NOT NULL AND platform = ? AND kind = ?",
+            (platform, kind),
+        ).fetchall()
+    else:
+        rows = index.db.execute(
+            "SELECT id, platform, media_ref, description, caption, created_at, "
+            "kind, filename, embedding FROM platform_images "
+            "WHERE embedding IS NOT NULL AND kind = ?",
+            (kind,),
+        ).fetchall()
+    if not rows:
+        return []
+    results = []
+    for row in rows:
+        stored = index.deserialize_embedding(row[8])
+        similarity = float(
+            np.dot(query_embedding, stored)
+            / (np.linalg.norm(query_embedding) * np.linalg.norm(stored) + 1e-8)
+        )
+        results.append(_image_dict(row, score=similarity))
+    results.sort(key=lambda item: item["score"], reverse=True)
+    return results[:limit]
+
+
+def _get_media(
+    index: MemoryIndex, ids: list[int], platform: str | None, kind: str,
+) -> list[dict]:
+    found = {}
+    for media_id in ids:
+        row = index.db.execute(
+            "SELECT id, platform, media_ref, description, caption, created_at, "
+            "kind, filename FROM platform_images "
+            "WHERE id = ? AND (? IS NULL OR platform = ?) AND kind = ?",
+            (media_id, platform, platform, kind),
+        ).fetchone()
+        if row is not None:
+            found[row[0]] = _image_dict(row)
+    return list(found.values())

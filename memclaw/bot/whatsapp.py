@@ -40,6 +40,27 @@ def _mime_to_ext(mime_type: str) -> str:
     return _MIME_TO_EXT.get(mime_type, _MIME_TO_EXT.get(mime_type.split(";")[0].strip(), ""))
 
 
+def _is_pdf(doc, filename: str) -> bool:
+    mime = (doc.mimetype or "").split(";")[0].strip()
+    return mime in _PDF_MIMES or filename.lower().endswith(".pdf")
+
+
+def _document_size(doc) -> int | None:
+    file_length = getattr(doc, "fileLength", None)
+    if file_length in (None, ""):
+        return None
+    return int(file_length)
+
+
+async def _download(cli: NewAClient, ev: MessageEv, sorry: str) -> bytes | None:
+    try:
+        return await cli.download_any(ev.Message)
+    except Exception as exc:
+        logger.exception("Failed to download WhatsApp file: {exc}", exc=exc)
+        await cli.reply_message(sorry, ev)
+        return None
+
+
 class WhatsAppBot:
     """Personal WhatsApp bot backed by neonize and the shared pipeline."""
 
@@ -175,39 +196,33 @@ class WhatsAppBot:
 
     async def _handle_document(self, cli: NewAClient, ev: MessageEv):
         doc = ev.Message.documentMessage
-        mime_type = (doc.mimetype or "").split(";")[0].strip()
-        filename = doc.fileName or doc.title or "document.pdf"
-        caption = doc.caption or ""
-        sender = ev.Info.MessageSource.Sender.User
-
-        if mime_type not in _PDF_MIMES and not str(filename).lower().endswith(".pdf"):
-            logger.debug("Ignoring non-PDF WhatsApp document: {m} {f}", m=mime_type, f=filename)
+        filename = str(doc.fileName or doc.title or "document.pdf")
+        if not _is_pdf(doc, filename):
+            logger.debug("Ignoring non-PDF WhatsApp document: {f}", f=filename)
             return
-
+        sender = ev.Info.MessageSource.Sender.User
         logger.info("WhatsApp PDF from {s}: {f}", s=mask_user_id(sender), f=filename)
-
-        file_length = getattr(doc, "fileLength", None)
-        size = int(file_length) if file_length not in (None, "") else None
-        if err := self.inbound.pdf_size_error(size):
+        if err := self.inbound.pdf_size_error(_document_size(doc)):
             await cli.reply_message(err, ev)
             return
-
-        try:
-            pdf_bytes = await cli.download_any(ev.Message)
-        except Exception as exc:
-            logger.exception("Failed to download WhatsApp PDF: {exc}", exc=exc)
-            await cli.reply_message("Sorry, I couldn't download that PDF.", ev)
+        pdf_bytes = await _download(cli, ev, "Sorry, I couldn't download that PDF.")
+        if pdf_bytes is None:
             return
+        await self._accept_pdf(cli, ev, pdf_bytes, filename, doc.caption or "")
 
+    async def _accept_pdf(self, cli: NewAClient, ev: MessageEv, pdf_bytes: bytes, filename: str, caption: str):
         result = self.inbound.read_pdf(pdf_bytes)
-        if result.error:
-            await cli.reply_message(result.error, ev)
+        if reply := self.inbound.discard_pdf(result):
+            await cli.reply_message(reply, ev)
             return
-
-        prompt = await self.inbound.pdf_prompt(
-            result.text, filename=str(filename), caption=caption, truncated=result.truncated,
+        local_path = save_media(self.config.whatsapp_media_dir, pdf_bytes, ".pdf")
+        intake = await self.inbound.finish_pdf(
+            result, media_ref=str(local_path), filename=filename, caption=caption,
         )
-        await self._answer(cli, ev, prompt)
+        if intake.reply:
+            await cli.reply_message(intake.reply, ev)
+            return
+        await self._answer(cli, ev, intake.prompt or "")
 
     async def _answer(
         self, cli: NewAClient, ev: MessageEv, prompt: str, *, image: tuple[bytes, str] | None = None,
@@ -228,7 +243,7 @@ class WhatsAppBot:
         chat = ev.Info.MessageSource.Chat
 
         for img in found_images:
-            note = await self._send_image(cli, chat, img)
+            note = await self._send_file(cli, chat, img)
             if note:
                 response_text = f"{response_text}\n\n{note}" if response_text else note
 
@@ -239,18 +254,26 @@ class WhatsAppBot:
                 logger.exception("Failed to send WhatsApp message: {exc}", exc=exc)
 
     @staticmethod
-    async def _send_image(cli: NewAClient, chat, img: dict) -> str:
-        """Send an image saved on WhatsApp. For one saved elsewhere, return a
-        note to add to the reply instead."""
+    async def _send_file(cli: NewAClient, chat, img: dict) -> str:
+        """Send an image or PDF saved on WhatsApp. For one saved elsewhere,
+        return a note to add to the reply instead."""
         platform = img.get("platform", "telegram")
         media_ref = img.get("media_ref") or img.get("file_id", "")
+        kind = "PDF" if img.get("kind") == "pdf" else "image"
         if not (platform == "whatsapp" and media_ref and Path(media_ref).exists()):
-            desc = img.get("description", "an image")
-            return f"(Found image: {desc} — originally saved via {platform})"
+            desc = img.get("description", f"a {kind.lower()}")
+            return f"(Found {kind}: {desc} — originally saved via {platform})"
         try:
-            await cli.send_image(chat, media_ref, caption=img.get("caption") or None)
+            if img.get("kind") == "pdf":
+                await cli.send_document(
+                    chat, media_ref, caption=img.get("caption") or None,
+                    filename=img.get("filename") or Path(media_ref).name,
+                    mimetype="application/pdf",
+                )
+            else:
+                await cli.send_image(chat, media_ref, caption=img.get("caption") or None)
         except Exception as exc:
-            logger.exception("Failed to send WhatsApp image: {exc}", exc=exc)
+            logger.exception("Failed to send WhatsApp {kind}: {exc}", kind=kind, exc=exc)
         return ""
 
     # ── Lifecycle ────────────────────────────────────────────────────

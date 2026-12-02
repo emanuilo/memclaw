@@ -565,6 +565,7 @@ class TestSandboxedFileTools:
         expected = {
             "memory_save", "memory_search",
             "image_save", "image_search", "image_send",
+            "pdf_save", "pdf_search", "pdf_send",
             "update_instructions", "file_write", "file_read",
             "reminder_create", "reminder_list", "reminder_cancel",
         }

@@ -204,6 +204,26 @@ class TestIndexScope:
         await idx.store_platform_image("telegram", "tg-1", "a dog")
         assert idx.get_stats()["images"] == 2
 
+    @pytest.mark.asyncio
+    async def test_pdfs_are_stored_apart_from_images(self, idx: MemoryIndex):
+        image_id = await idx.store_platform_image("telegram", "tg-1", "a cat")
+        pdf_id = await idx.store_platform_image(
+            "telegram", "tg-pdf", "PDF: the lease", None, kind="pdf", filename="lease.pdf",
+        )
+        again = await idx.store_platform_image(
+            "telegram", "tg-pdf", "PDF: the lease again", None, kind="pdf", filename="lease.pdf",
+        )
+        assert again == pdf_id  # the same file is not stored twice
+        assert idx.get_stats()["images"] == 1
+        images = idx.search_platform_images(await idx.get_embedding("lease"), kind="image")
+        pdfs = idx.search_platform_images(await idx.get_embedding("lease"), kind="pdf")
+        assert [item["id"] for item in images] == [image_id]
+        assert [(item["id"], item["filename"], item["kind"]) for item in pdfs] == [
+            (pdf_id, "lease.pdf", "pdf"),
+        ]
+        assert idx.get_platform_images([pdf_id], platform="telegram") == []
+        assert idx.get_platform_images([pdf_id], platform="telegram", kind="pdf")[0]["media_ref"] == "tg-pdf"
+
 
 class TestSearchQueries:
     """The queries HybridSearch runs through the index (it has no SQL of its own)."""
