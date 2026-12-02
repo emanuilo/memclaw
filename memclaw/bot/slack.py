@@ -198,14 +198,17 @@ class SlackBot:
             return
 
         result = self.inbound.read_pdf(pdf_bytes)
-        if result.error:
-            await thread.reply(result.error)
+        if reply := self.inbound.discard_pdf(result):
+            await thread.reply(reply)
             return
-
-        prompt = await self.inbound.pdf_prompt(
-            result.text, filename=file_name, caption=caption, truncated=result.truncated,
+        local_path = save_media(self.config.slack_media_dir, pdf_bytes, ".pdf")
+        intake = await self.inbound.finish_pdf(
+            result, media_ref=str(local_path), filename=file_name, caption=caption,
         )
-        await self._answer(thread, prompt)
+        if intake.reply:
+            await thread.reply(intake.reply)
+            return
+        await self._answer(thread, intake.prompt or "")
 
     async def _answer(self, thread: _Thread, prompt: str, *, image: tuple[bytes, str] | None = None):
         response_text, found_images = await self.inbound.ask(prompt, chat_id=thread.channel, image=image)
@@ -257,17 +260,16 @@ class SlackBot:
             platform = img.get("platform", "telegram")
             media_ref = img.get("media_ref") or img.get("file_id", "")
             caption = img.get("caption") or None
+            kind = "PDF" if img.get("kind") == "pdf" else "image"
 
             if platform == "slack":
                 await self._upload_and_share_image(thread, media_ref, caption)
             else:
                 # For images from other platforms (e.g. Telegram file_ids),
                 # include a note in the text response
-                desc = img.get("description", "an image")
-                if response_text:
-                    response_text += f"\n\n_(Found image: {desc} -- originally saved via {platform})_"
-                else:
-                    response_text = f"_(Found image: {desc} -- originally saved via {platform})_"
+                desc = img.get("description", f"a {kind.lower()}")
+                note = f"_(Found {kind}: {desc} -- originally saved via {platform})_"
+                response_text = f"{response_text}\n\n{note}" if response_text else note
 
         if response_text:
             await thread.reply(response_text[:4000])

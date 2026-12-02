@@ -100,6 +100,23 @@ async def image_save(ctx: ToolContext, args: dict) -> str:
     return f"Image saved: {description[:100]}"
 
 
+def format_media_matches(candidates: list[dict], *, noun: str, send_tool: str) -> str:
+    """The search reply for images and PDFs: ids and descriptions, nothing sent."""
+    if not candidates:
+        return f"No matching {noun} found."
+    lines = []
+    for item in candidates:
+        description = " ".join(item["description"].split())
+        if len(description) > _IMAGE_DESCRIPTION_CHARS:
+            description = description[:_IMAGE_DESCRIPTION_CHARS] + "…"
+        lines.append(f"- id {item['id']} (match {item['score']:.2f}): {description}")
+    return (
+        f"Closest stored {noun}, best first (nothing sent yet):\n"
+        + "\n".join(lines)
+        + f"\nCall {send_tool} with the ids of the ones the user asked for."
+    )
+
+
 async def image_search(ctx: ToolContext, args: dict) -> str:
     # Only images saved on this platform can be sent back on it (a
     # Telegram file_id means nothing to Slack). The terminal has no
@@ -108,19 +125,7 @@ async def image_search(ctx: ToolContext, args: dict) -> str:
         args["query"], limit=_IMAGE_CANDIDATES, platform=ctx.platform,
     )
     logger.info("  → image_search result: {n} candidate(s)", n=len(candidates))
-    if not candidates:
-        return "No matching images found."
-    lines = []
-    for r in candidates:
-        description = " ".join(r["description"].split())
-        if len(description) > _IMAGE_DESCRIPTION_CHARS:
-            description = description[:_IMAGE_DESCRIPTION_CHARS] + "…"
-        lines.append(f"- id {r['id']} (match {r['score']:.2f}): {description}")
-    return (
-        "Closest stored images, best first (nothing sent yet):\n"
-        + "\n".join(lines)
-        + "\nCall image_send with the ids of the ones the user asked for."
-    )
+    return format_media_matches(candidates, noun="images", send_tool="image_send")
 
 
 async def image_send(ctx: ToolContext, args: dict) -> str:

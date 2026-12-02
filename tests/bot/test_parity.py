@@ -21,7 +21,7 @@ import pytest
 
 from memclaw.config import MemclawConfig, OpenAISettings, SlackSettings, TelegramSettings
 from memclaw.reminders import ReminderScheduler
-from tests.bot.test_pdf import make_encrypted_pdf, make_text_pdf
+from tests.bot.test_pdf import make_blank_pdf, make_encrypted_pdf, make_text_pdf
 
 URL = "https://example.com/post"
 PAGE_TEXT = "The page text."
@@ -46,11 +46,6 @@ PHOTO = b"\x89PNG fake image bytes"
 AUDIO = b"OggS fake audio bytes"
 PDF_BODY = f"lease renewal notes about {URL}"
 PDF_BYTES = make_text_pdf(PDF_BODY)
-PDF_PROMPT = (
-    f"[PDF] lease.pdf\nCaption: keep this\n{PDF_BODY}\n"
-    "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
-    f"{NOTE}"
-)
 SUMMARIZE_MESSAGES = [
     {"role": "system", "content": (
         "Summarize this web content concisely. Focus on main points. Keep it under 50 tokens."
@@ -89,12 +84,40 @@ def install_openai(monkeypatch, fake):
 # ── Fakes shared by every platform ───────────────────────────────────────
 
 
+class FakeStore:
+    def __init__(self):
+        self.saved: list[tuple] = []
+
+    def save(self, content, *, entry_type="note", tags=None):
+        self.saved.append((content, entry_type))
+        return Path("memory.md")
+
+
+class FakeMediaIndex:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    async def store_platform_image(
+        self, platform, media_ref, description, caption=None, *, kind="image", filename=None,
+    ):
+        self.rows.append({
+            "platform": platform, "media_ref": media_ref, "description": description,
+            "caption": caption, "kind": kind, "filename": filename,
+        })
+        return len(self.rows)
+
+    async def index_file(self, path):
+        return None
+
+
 class FakeAgent:
     instances: list["FakeAgent"] = []
 
     def __init__(self, config, platform=None, *, scheduler=None, backend=None):
         self.platform = platform
         self.scheduler = scheduler
+        self.index = FakeMediaIndex()
+        self.store = FakeStore()
         self.calls: list[dict] = []
         self.fired: list[tuple] = []
         self.resets: list = []
@@ -183,6 +206,7 @@ class FakeTelegramBot:
     def __init__(self):
         self.sent: list[dict] = []
         self.photos: list[dict] = []
+        self.documents: list[dict] = []
         self.files: dict[str, bytes] = {}
 
     async def send_chat_action(self, **kw):
@@ -194,6 +218,9 @@ class FakeTelegramBot:
 
     async def send_photo(self, **kw):
         self.photos.append(kw)
+
+    async def send_document(self, **kw):
+        self.documents.append(kw)
 
     async def get_file(self, file_id):
         data = self.files[file_id]
@@ -404,6 +431,7 @@ class FakeNeonizeClient:
         self.sent: list[tuple] = []
         self.replied: list[str] = []
         self.images: list[tuple] = []
+        self.documents: list[tuple] = []
         self.download: bytes | Exception = PHOTO
 
     def event(self, ev_type):
@@ -425,6 +453,9 @@ class FakeNeonizeClient:
 
     async def send_image(self, chat, path, caption=None):
         self.images.append((chat, path, caption))
+
+    async def send_document(self, chat, path, caption=None, filename=None, mimetype=None, **kwargs):
+        self.documents.append((chat, path, caption, filename, mimetype))
 
 
 def _ensure_neonize_importable():
@@ -632,25 +663,81 @@ async def test_voice_note(chat):
 
 async def test_pdf_note(chat):
     await chat.pdf()
-    assert chat.agent.calls == [{
-        "prompt": PDF_PROMPT, "image_b64": None,
-        "image_media_type": "image/jpeg", "chat_id": chat.chat_id,
-    }]
+    [call] = chat.agent.calls
+    [row] = chat.agent.index.rows
+    assert call["image_b64"] is None and call["chat_id"] == chat.chat_id
+    assert f"media_ref={row['media_ref']}" in call["prompt"]
+    assert "The original PDF file is saved (pdf id 1)." in call["prompt"]
+    assert "pdf_search and pdf_send" in call["prompt"]
+    assert PDF_BODY in call["prompt"]
+    assert "NOT been saved yet" in call["prompt"]
+    assert NOTE.strip() in call["prompt"]
+    assert row["kind"] == "pdf" and row["filename"] == "lease.pdf"
+    assert chat.agent.store.saved == [("PDF file kept: lease.pdf (pdf id 1).", "pdf")]
+    if chat.name == "telegram":
+        assert row["media_ref"] == "PDF1"
+    else:
+        assert Path(row["media_ref"]).read_bytes() == PDF_BYTES
+        assert Path(row["media_ref"]).suffix == ".pdf"
     assert chat.replies == ["Got it."]
 
 
-async def test_encrypted_pdf_is_rejected(chat):
-    from memclaw.bot.pdf import PDF_ENCRYPTED
+async def test_encrypted_pdf_is_kept(chat):
+    from memclaw.bot.pdf import PDF_ENCRYPTED, PDF_KEPT
     await chat.pdf(data=make_encrypted_pdf())
     assert chat.agent.calls == []
-    assert chat.replies == [PDF_ENCRYPTED]
+    assert chat.replies == [f"{PDF_ENCRYPTED}\n\n{PDF_KEPT}"]
+    [row] = chat.agent.index.rows
+    assert row["kind"] == "pdf"
+    assert "Password-protected" in row["description"]
+
+
+async def test_found_pdf(chat, tmp_path):
+    pdf = tmp_path / "lease.pdf"
+    pdf.write_bytes(b"%PDF")
+    chat.agent.reply = ("Here is the file.", [{
+        "platform": chat.name, "kind": "pdf", "media_ref": str(pdf), "file_id": str(pdf),
+        "filename": "lease.pdf", "caption": "policy", "description": "the lease",
+    }])
+    await chat.text("send the pdf")
+    if chat.name == "telegram":
+        assert chat.tg.documents == [{
+            "chat_id": int(chat.chat_id), "document": str(pdf),
+            "filename": "lease.pdf", "caption": "policy",
+        }]
+        assert chat.replies == ["Here is the file."]
+    elif chat.name == "slack":
+        assert [(u["file"], u["initial_comment"]) for u in chat.app.uploads] == [(str(pdf), "policy")]
+        assert chat.replies == ["Here is the file."]
+    else:
+        assert [item[1:] for item in chat.client.documents] == [
+            (str(pdf), "policy", "lease.pdf", "application/pdf"),
+        ]
+        assert chat.replies == ["Here is the file."]
 
 
 async def test_oversized_pdf_is_rejected(chat):
     from memclaw.bot.pdf import MAX_PDF_BYTES, PDF_TOO_LARGE
     await chat.pdf(file_size=MAX_PDF_BYTES + 1)
     assert chat.agent.calls == []
+    assert chat.agent.index.rows == []
     assert chat.replies == [PDF_TOO_LARGE]
+
+
+async def test_image_only_pdf_is_kept(chat):
+    from memclaw.bot.pdf import PDF_KEPT, PDF_NO_TEXT
+    await chat.pdf(data=make_blank_pdf())
+    assert chat.agent.calls == []
+    assert chat.replies == [f"{PDF_NO_TEXT}\n\n{PDF_KEPT}"]
+    assert "no extractable text" in chat.agent.index.rows[0]["description"]
+
+
+async def test_corrupt_pdf_is_not_stored(chat):
+    from memclaw.bot.pdf import PDF_CORRUPT
+    await chat.pdf(data=b"not a pdf")
+    assert chat.agent.calls == []
+    assert chat.agent.index.rows == []
+    assert chat.replies == [PDF_CORRUPT]
 
 
 async def test_stranger_is_ignored(chat):

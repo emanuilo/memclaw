@@ -142,6 +142,35 @@ class TestImageTools:
         assert await executor.execute("image_send", {}) == "Nothing to send."
 
 
+class TestPdfTools:
+    @pytest.mark.asyncio
+    async def test_pdf_save(self, config):
+        executor, store, index, _ = _executor(config)
+        index.store_platform_image.return_value = 4
+        out = await executor.execute(
+            "pdf_save", {"description": "Lease", "media_ref": "ref", "filename": "lease.pdf"},
+        )
+        assert out == "PDF saved (id 4): Lease"
+        index.store_platform_image.assert_awaited_once_with(
+            "telegram", "ref", "PDF: Lease", "", kind="pdf", filename="lease.pdf",
+        )
+        store.save.assert_called_once_with("PDF: Lease", entry_type="pdf")
+
+    @pytest.mark.asyncio
+    async def test_pdf_search_and_send(self, config):
+        found: list[dict] = []
+        executor, _, index, search = _executor(config, found_images=found)
+        search.search_images.return_value = [{"id": 4, "score": 0.9, "description": "the lease"}]
+        out = await executor.execute("pdf_search", {"query": "lease"})
+        search.search_images.assert_awaited_once_with("lease", limit=5, platform="telegram", kind="pdf")
+        assert "id 4" in out and "pdf_send" in out
+        index.get_platform_images.return_value = [{"id": 4, "kind": "pdf", "media_ref": "ref"}]
+        sent = await executor.execute("pdf_send", {"ids": [4, 9]})
+        index.get_platform_images.assert_called_once_with([4, 9], platform="telegram", kind="pdf")
+        assert sent == "Sending 1 PDF(s) with your reply. No stored PDF with id 9."
+        assert found == [{"id": 4, "kind": "pdf", "media_ref": "ref"}]
+
+
 class TestFileTools:
     @pytest.mark.asyncio
     async def test_update_instructions(self, config):

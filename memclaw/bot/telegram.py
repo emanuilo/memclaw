@@ -173,16 +173,24 @@ class TelegramBot:
         response_text: str,
         found_images: list[dict],
     ):
-        """Send agent response: images first, then text."""
+        """Send agent response: images and PDFs first, then text."""
         for img in found_images:
             try:
-                await context.bot.send_photo(
-                    chat_id=message.chat_id,
-                    photo=img["file_id"],
-                    caption=img.get("caption") or None,
-                )
+                if img.get("kind") == "pdf":
+                    await context.bot.send_document(
+                        chat_id=message.chat_id,
+                        document=img["file_id"],
+                        filename=img.get("filename") or "document.pdf",
+                        caption=img.get("caption") or None,
+                    )
+                else:
+                    await context.bot.send_photo(
+                        chat_id=message.chat_id,
+                        photo=img["file_id"],
+                        caption=img.get("caption") or None,
+                    )
             except Exception as e:
-                logger.exception(f"Failed to send image {img.get('file_id')}: {e}")
+                logger.exception(f"Failed to send file {img.get('file_id')}: {e}")
 
         if response_text:
             try:
@@ -389,14 +397,17 @@ class TelegramBot:
         file = await context.bot.get_file(doc.file_id)
         pdf_bytes = bytes(await file.download_as_bytearray())
         result = self.inbound.read_pdf(pdf_bytes)
-        if result.error:
-            await message.reply_text(result.error)
+        if reply := self.inbound.discard_pdf(result):
+            await message.reply_text(reply)
             return
-
-        prompt = await self.inbound.pdf_prompt(
-            result.text, filename=filename, caption=caption, truncated=result.truncated,
+        # Telegram keeps the file; the file_id is how we send it back (like photos).
+        intake = await self.inbound.finish_pdf(
+            result, media_ref=doc.file_id, filename=filename, caption=caption,
         )
-        await self._send_with_typing(message, context, prompt)
+        if intake.reply:
+            await message.reply_text(intake.reply)
+            return
+        await self._send_with_typing(message, context, intake.prompt or "")
 
     async def aclose(self):
         await self.inbound.aclose()

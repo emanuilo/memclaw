@@ -37,6 +37,11 @@ PDF_CORRUPT = (
     "That file doesn't look like a readable PDF. "
     "It may be corrupted — try exporting or re-saving it and send it again."
 )
+PDF_KEPT = "I kept the file, so you can ask me to send it back."
+
+# How much of the extracted text is embedded so the file can be found again.
+# The chat prompt can carry more (MAX_PDF_CHARS); embeddings have a tighter limit.
+INDEX_DESCRIPTION_CHARS = 8_000
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,25 @@ class PdfText:
     text: str = ""
     error: str | None = None
     truncated: bool = False
+
+
+def is_hard_reject(error: str | None) -> bool:
+    """Oversized and corrupt files are not stored. Encrypted and image-only
+    PDFs are real files the user can ask to get back, so they are kept."""
+    return error in (PDF_TOO_LARGE, PDF_CORRUPT)
+
+
+def registry_description(filename: str, text: str, caption: str, error: str | None) -> str:
+    """Text stored with the file so a later search can find it."""
+    if error == PDF_ENCRYPTED:
+        body = f"Password-protected PDF {filename}"
+    elif error == PDF_NO_TEXT:
+        body = f"PDF {filename} with no extractable text"
+    else:
+        body = text[:INDEX_DESCRIPTION_CHARS]
+    if caption:
+        body += f"\nCaption: {caption}"
+    return f"PDF: {body}"
 
 
 def extract_pdf_text(data: bytes) -> PdfText:

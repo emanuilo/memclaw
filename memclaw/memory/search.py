@@ -55,12 +55,14 @@ class HybridSearch:
         self._cache_key: tuple[int, int] = (0, 0)
 
     async def search_images(
-        self, query: str, limit: int = 5, platform: str | None = None,
+        self, query: str, limit: int = 5, platform: str | None = None, *, kind: str = "image",
     ) -> list[dict]:
-        """Search stored images by semantic similarity, optionally only
-        those saved on *platform*."""
+        """Search stored images (or PDFs, when *kind* is ``pdf``) by semantic
+        similarity, optionally only those saved on *platform*."""
         query_embedding = await self.index.get_embedding(query)
-        return self.index.search_platform_images(query_embedding, limit=limit, platform=platform)
+        return self.index.search_platform_images(
+            query_embedding, limit=limit, platform=platform, kind=kind,
+        )
 
     async def search(
         self, query: str, limit: int = 10, file_filter: str | None = None

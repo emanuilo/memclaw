@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Collection
 
@@ -25,7 +26,15 @@ from ..config import MemclawConfig
 from ..openai_client import OpenAIClient
 from ..reminders import ReminderScheduler
 from .links import LinkProcessor
-from .pdf import MAX_PDF_BYTES, PDF_TOO_LARGE, PdfText, extract_pdf_text
+from .pdf import (
+    MAX_PDF_BYTES,
+    PDF_KEPT,
+    PDF_TOO_LARGE,
+    PdfText,
+    extract_pdf_text,
+    is_hard_reject,
+    registry_description,
+)
 
 TRANSCRIPTION_FAILED = (
     "I couldn't transcribe that voice message. "
@@ -33,6 +42,18 @@ TRANSCRIPTION_FAILED = (
     "your OpenAI key has access to the whisper-1 model."
 )
 NEW_CONVERSATION = "Started a new conversation."
+
+
+@dataclass(frozen=True)
+class PdfIntake:
+    """What to do with a PDF that was small enough to download.
+
+    *reply* is a message for the user and ends the turn (no agent). *prompt*
+    is the agent turn for a PDF whose text was extracted.
+    """
+
+    reply: str | None = None
+    prompt: str | None = None
 
 SendText = Callable[[str, str], Awaitable[None]]  # (chat id, text)
 
@@ -105,6 +126,56 @@ class Inbound:
         """Text from a PDF, or a PdfText.error the platform should reply with."""
         return extract_pdf_text(data)
 
+    @staticmethod
+    def discard_pdf(result: PdfText) -> str | None:
+        """The reply for a PDF we refuse to keep (oversized or corrupt)."""
+        if is_hard_reject(result.error):
+            return result.error
+        return None
+
+    async def finish_pdf(
+        self, result: PdfText, *, media_ref: str, filename: str, caption: str = "",
+    ) -> PdfIntake:
+        """Register a keepable PDF (text, encrypted, or image-only) and say
+        what the platform should do next. The caller has already rejected
+        oversized and corrupt files."""
+        pdf_id = await self._register_pdf(
+            media_ref=media_ref, filename=filename, caption=caption,
+            description=registry_description(filename, result.text, caption, result.error),
+        )
+        if result.error:
+            reply = result.error
+            if pdf_id is not None:
+                reply = f"{reply}\n\n{PDF_KEPT}"
+            return PdfIntake(reply=reply)
+        return PdfIntake(prompt=await self.pdf_prompt(
+            result.text, filename=filename, caption=caption, truncated=result.truncated,
+            media_ref=media_ref, pdf_id=pdf_id,
+        ))
+
+    async def _register_pdf(
+        self, *, media_ref: str, filename: str, caption: str, description: str,
+    ) -> int | None:
+        """Store the file reference (like a photo's media_ref) and a one-line
+        memory note that points at it. The extracted text itself is left for
+        the agent. None if the registry write failed."""
+        try:
+            pdf_id = await self.agent.index.store_platform_image(
+                self.platform, media_ref, description, caption or None,
+                kind="pdf", filename=filename,
+            )
+        except Exception as exc:
+            logger.exception("PDF registration failed: {exc}", exc=exc)
+            return None
+        try:
+            path = self.agent.store.save(
+                f"PDF file kept: {filename} (pdf id {pdf_id}).", entry_type="pdf",
+            )
+            await self.agent.index.index_file(path)
+        except Exception as exc:
+            logger.exception("PDF memory note failed: {exc}", exc=exc)
+        return int(pdf_id)
+
     async def pdf_prompt(
         self,
         text: str,
@@ -112,12 +183,27 @@ class Inbound:
         filename: str = "document.pdf",
         caption: str = "",
         truncated: bool = False,
+        media_ref: str = "",
+        pdf_id: int | None = None,
     ) -> str:
-        """Extracted PDF text for the agent; the agent decides whether to save it."""
+        """Extracted PDF text for the agent. The file is already stored;
+        the text is not, so the agent decides whether to save it."""
         header = f"[PDF] {filename}"
         if truncated:
             header += " (text truncated to fit)"
         parts = [header]
+        if media_ref:
+            parts.append(f"media_ref={media_ref}")
+            if pdf_id is not None:
+                parts.append(
+                    f"The original PDF file is saved (pdf id {pdf_id}). "
+                    "Send it back with pdf_search and pdf_send."
+                )
+            else:
+                parts.append(
+                    "The original PDF file is saved at media_ref. "
+                    "Call pdf_save with that media_ref so it can be sent back."
+                )
         if caption:
             parts.append(f"Caption: {caption}")
         parts.append(text)
