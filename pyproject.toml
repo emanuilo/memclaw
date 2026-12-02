@@ -43,6 +43,7 @@ dependencies = [
     "loguru>=0.7.0",
     "python-dotenv>=1.0.0",
     "neonize>=0.3.16",
+    "pypdf>=7.2.0",
 ]
 
 [project.scripts]
@@ -169,6 +170,7 @@ ignore_names = [
 "model / effort selection" = { terms = ["set_model", "set_effort", "list_models", "effort_levels"], home = "memclaw/backends/model_selection.py" }
 "chat platforms" = { terms = ["telegram", "slack", "whatsapp"], home = "memclaw/bot/__init__.py" }
 "voice transcription" = { terms = ["whisper", "transcri"], home = "memclaw/bot/inbound.py" }
+"PDF attachments" = { terms = ["extract_pdf_text", "pdf_prompt", "read_pdf"], home = "memclaw/bot/pdf.py" }
 "images" = { terms = ["image_save", "image_search", "platform_image"], home = "memclaw/memory/index.py" }
 "agent tools" = { terms = ["TOOL_DEFINITIONS", "ToolExecutor"], home = "memclaw/tools/catalog.py" }
 "conversations / sessions" = { terms = ["SessionStore", "session_key", "reset_session"], home = "memclaw/sessions.py" }

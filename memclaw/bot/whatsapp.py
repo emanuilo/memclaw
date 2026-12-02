@@ -31,7 +31,9 @@ _MIME_TO_EXT = {
     "audio/mpeg": ".mp3",
     "audio/mp4": ".m4a",
     "audio/aac": ".aac",
+    "application/pdf": ".pdf",
 }
+_PDF_MIMES = {"application/pdf"}
 
 
 def _mime_to_ext(mime_type: str) -> str:
@@ -108,6 +110,9 @@ class WhatsAppBot:
         if msg.audioMessage.ListFields():
             await self._handle_audio(cli, ev)
             return
+        if msg.documentMessage.ListFields():
+            await self._handle_document(cli, ev)
+            return
 
         text = msg.conversation or msg.extendedTextMessage.text
         if text and text.strip().lower() == "/new":
@@ -167,6 +172,42 @@ class WhatsAppBot:
         logger.info("Transcribed WhatsApp voice: {t}", t=text)
 
         await self._answer(cli, ev, await self.inbound.voice_prompt(text))
+
+    async def _handle_document(self, cli: NewAClient, ev: MessageEv):
+        doc = ev.Message.documentMessage
+        mime_type = (doc.mimetype or "").split(";")[0].strip()
+        filename = doc.fileName or doc.title or "document.pdf"
+        caption = doc.caption or ""
+        sender = ev.Info.MessageSource.Sender.User
+
+        if mime_type not in _PDF_MIMES and not str(filename).lower().endswith(".pdf"):
+            logger.debug("Ignoring non-PDF WhatsApp document: {m} {f}", m=mime_type, f=filename)
+            return
+
+        logger.info("WhatsApp PDF from {s}: {f}", s=mask_user_id(sender), f=filename)
+
+        file_length = getattr(doc, "fileLength", None)
+        size = int(file_length) if file_length not in (None, "") else None
+        if err := self.inbound.pdf_size_error(size):
+            await cli.reply_message(err, ev)
+            return
+
+        try:
+            pdf_bytes = await cli.download_any(ev.Message)
+        except Exception as exc:
+            logger.exception("Failed to download WhatsApp PDF: {exc}", exc=exc)
+            await cli.reply_message("Sorry, I couldn't download that PDF.", ev)
+            return
+
+        result = self.inbound.read_pdf(pdf_bytes)
+        if result.error:
+            await cli.reply_message(result.error, ev)
+            return
+
+        prompt = await self.inbound.pdf_prompt(
+            result.text, filename=str(filename), caption=caption, truncated=result.truncated,
+        )
+        await self._answer(cli, ev, prompt)
 
     async def _answer(
         self, cli: NewAClient, ev: MessageEv, prompt: str, *, image: tuple[bytes, str] | None = None,

@@ -21,6 +21,7 @@ import pytest
 
 from memclaw.config import MemclawConfig, OpenAISettings, SlackSettings, TelegramSettings
 from memclaw.reminders import ReminderScheduler
+from tests.bot.test_pdf import make_encrypted_pdf, make_text_pdf
 
 URL = "https://example.com/post"
 PAGE_TEXT = "The page text."
@@ -43,6 +44,13 @@ TRANSCRIPTION_FAILED = (
 )
 PHOTO = b"\x89PNG fake image bytes"
 AUDIO = b"OggS fake audio bytes"
+PDF_BODY = f"lease renewal notes about {URL}"
+PDF_BYTES = make_text_pdf(PDF_BODY)
+PDF_PROMPT = (
+    f"[PDF] lease.pdf\nCaption: keep this\n{PDF_BODY}\n"
+    "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
+    f"{NOTE}"
+)
 SUMMARIZE_MESSAGES = [
     {"role": "system", "content": (
         "Summarize this web content concisely. Focus on main points. Keep it under 50 tokens."
@@ -216,7 +224,8 @@ class TelegramDriver:
     def agent(self) -> FakeAgent:
         return FakeAgent.instances[-1]
 
-    def _update(self, *, user=1, text=None, caption=None, photo=None, voice=None, reply_to=None):
+    def _update(self, *, user=1, text=None, caption=None, photo=None, voice=None,
+                document=None, reply_to=None):
         async def reply_text(text, **kw):
             if self.markdown_fails and kw.get("parse_mode"):
                 raise ValueError("Can't parse entities")
@@ -224,8 +233,8 @@ class TelegramDriver:
             self.reply_kwargs.append(kw)
 
         message = SimpleNamespace(
-            text=text, caption=caption, photo=photo, voice=voice, chat_id=int(self.chat_id),
-            reply_to_message=reply_to, reply_text=reply_text,
+            text=text, caption=caption, photo=photo, voice=voice, document=document,
+            chat_id=int(self.chat_id), reply_to_message=reply_to, reply_text=reply_text,
         )
         return SimpleNamespace(
             effective_user=SimpleNamespace(id=user),
@@ -247,6 +256,16 @@ class TelegramDriver:
     async def voice(self):
         self.tg.files["VOICE1"] = AUDIO
         await self.bot.handle_voice(self._update(voice=SimpleNamespace(file_id="VOICE1")), self._context())
+
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        self.tg.files["PDF1"] = data
+        doc = SimpleNamespace(
+            file_id="PDF1", file_name="lease.pdf", mime_type="application/pdf",
+            file_size=file_size if file_size is not None else len(data),
+        )
+        await self.bot.handle_document(
+            self._update(document=doc, caption=caption), self._context(),
+        )
 
     async def new(self):
         await self.bot.new_command(self._update(text="/new"), self._context())
@@ -347,6 +366,17 @@ class SlackDriver:
             "files": [{"mimetype": "audio/mp4", "name": "a.m4a", "url_private": "https://f/a"}],
         })
 
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        FakeHttpx.content = data
+        await self._event({
+            "channel": "C1", "user": "U1", "text": f"<@UBOT> {caption}", "ts": "1.0",
+            "files": [{
+                "mimetype": "application/pdf", "name": "lease.pdf",
+                "url_private_download": "https://f/lease.pdf",
+                "size": file_size if file_size is not None else len(data),
+            }],
+        }, kind="app_mention")
+
     async def new(self):
         await self._event({"channel": "C1", "user": "U1", "text": "<@UBOT> /new", "ts": "1.0"})
 
@@ -423,7 +453,8 @@ def _fields(present: bool):
     return lambda: [1] if present else []
 
 
-def _wa_event(*, text="", image=None, audio=None, from_me=True, chat_user="111", group=False):
+def _wa_event(*, text="", image=None, audio=None, document=None, from_me=True,
+              chat_user="111", group=False):
     message = SimpleNamespace(
         conversation=text,
         extendedTextMessage=SimpleNamespace(text=""),
@@ -433,6 +464,14 @@ def _wa_event(*, text="", image=None, audio=None, from_me=True, chat_user="111",
         ),
         audioMessage=SimpleNamespace(
             ListFields=_fields(audio is not None), mimetype=(audio or {}).get("mimetype", ""),
+        ),
+        documentMessage=SimpleNamespace(
+            ListFields=_fields(document is not None),
+            mimetype=(document or {}).get("mimetype", ""),
+            fileName=(document or {}).get("fileName", ""),
+            title=(document or {}).get("title", ""),
+            caption=(document or {}).get("caption", ""),
+            fileLength=(document or {}).get("fileLength"),
         ),
     )
     chat = SimpleNamespace(User=chat_user, Server="s.whatsapp.net")
@@ -476,6 +515,14 @@ class WhatsAppDriver:
     async def voice(self):
         self.client.download = AUDIO
         await self._message(_wa_event(audio={"mimetype": "audio/ogg; codecs=opus"}))
+
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        self.client.download = data
+        await self._message(_wa_event(document={
+            "mimetype": "application/pdf", "fileName": "lease.pdf",
+            "caption": caption,
+            "fileLength": file_size if file_size is not None else len(data),
+        }))
 
     async def new(self):
         await self._message(_wa_event(text=" /NEW "))
@@ -581,6 +628,29 @@ async def test_voice_note(chat):
         "image_media_type": "image/jpeg", "chat_id": chat.chat_id,
     }]
     assert chat.replies == ["Got it."]
+
+
+async def test_pdf_note(chat):
+    await chat.pdf()
+    assert chat.agent.calls == [{
+        "prompt": PDF_PROMPT, "image_b64": None,
+        "image_media_type": "image/jpeg", "chat_id": chat.chat_id,
+    }]
+    assert chat.replies == ["Got it."]
+
+
+async def test_encrypted_pdf_is_rejected(chat):
+    from memclaw.bot.pdf import PDF_ENCRYPTED
+    await chat.pdf(data=make_encrypted_pdf())
+    assert chat.agent.calls == []
+    assert chat.replies == [PDF_ENCRYPTED]
+
+
+async def test_oversized_pdf_is_rejected(chat):
+    from memclaw.bot.pdf import MAX_PDF_BYTES, PDF_TOO_LARGE
+    await chat.pdf(file_size=MAX_PDF_BYTES + 1)
+    assert chat.agent.calls == []
+    assert chat.replies == [PDF_TOO_LARGE]
 
 
 async def test_stranger_is_ignored(chat):
@@ -711,9 +781,12 @@ async def test_slack_download_failure(env):
     FakeHttpx.fail = True
     await chat.photo("x")
     await chat.voice()
+    await chat.pdf()
     assert chat.agent.calls == []
     assert chat.replies == [
-        "Sorry, I couldn't download that image.", "Sorry, I couldn't download that audio file.",
+        "Sorry, I couldn't download that image.",
+        "Sorry, I couldn't download that audio file.",
+        "Sorry, I couldn't download that PDF.",
     ]
     assert FakeHttpx.calls[0] == {"Authorization": "Bearer xoxb-1"}
 
@@ -723,9 +796,14 @@ async def test_whatsapp_download_failure(env):
     chat.client.download = RuntimeError("gone")
     await chat._message(_wa_event(image={"caption": "", "mimetype": "image/jpeg"}))
     await chat._message(_wa_event(audio={"mimetype": "audio/ogg"}))
+    await chat._message(_wa_event(document={
+        "mimetype": "application/pdf", "fileName": "lease.pdf",
+    }))
     assert chat.agent.calls == []
     assert chat.replies == [
-        "Sorry, I couldn't download that image.", "Sorry, I couldn't download that audio message.",
+        "Sorry, I couldn't download that image.",
+        "Sorry, I couldn't download that audio message.",
+        "Sorry, I couldn't download that PDF.",
     ]
 
 

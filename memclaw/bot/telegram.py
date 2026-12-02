@@ -246,7 +246,7 @@ class TelegramBot:
 
         await message.reply_text(
             "Hi! I'm your personal memory assistant powered by Memclaw.\n\n"
-            "Just send me anything — text, photos, or voice messages.\n\n"
+            "Just send me anything — text, photos, voice messages, or PDFs.\n\n"
             "I'll automatically decide whether to remember it, search your "
             "memories, or retrieve images. No commands needed, just talk to me.\n\n"
             "/new - start a fresh conversation (your memories are kept)\n"
@@ -372,6 +372,32 @@ class TelegramBot:
 
         await self._send_with_typing(message, context, await self.inbound.voice_prompt(text))
 
+    async def handle_document(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        message = self._message(update)
+        if message is None or message.document is None:
+            return
+
+        doc = message.document
+        filename = doc.file_name or "document.pdf"
+        caption = message.caption or ""
+        logger.info(f"PDF from user {_who(update)}: {filename}")
+
+        if err := self.inbound.pdf_size_error(doc.file_size):
+            await message.reply_text(err)
+            return
+
+        file = await context.bot.get_file(doc.file_id)
+        pdf_bytes = bytes(await file.download_as_bytearray())
+        result = self.inbound.read_pdf(pdf_bytes)
+        if result.error:
+            await message.reply_text(result.error)
+            return
+
+        prompt = await self.inbound.pdf_prompt(
+            result.text, filename=filename, caption=caption, truncated=result.truncated,
+        )
+        await self._send_with_typing(message, context, prompt)
+
     async def aclose(self):
         await self.inbound.aclose()
 
@@ -441,6 +467,7 @@ def build_application(config: MemclawConfig) -> Application:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _route(TelegramBot.handle_text)))
     app.add_handler(MessageHandler(filters.PHOTO, _route(TelegramBot.handle_photo)))
     app.add_handler(MessageHandler(filters.VOICE, _route(TelegramBot.handle_voice)))
+    app.add_handler(MessageHandler(filters.Document.PDF, _route(TelegramBot.handle_document)))
 
     return app
 

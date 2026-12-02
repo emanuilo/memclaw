@@ -50,12 +50,13 @@ Just talk to it. No commands, no folders, no tags — the agent works out what t
 | 💬 | **Text** — a fact, a decision, a passing thought | Saves what matters (and skips "ok thanks"), rephrasing messy messages | *"What did I decide about the lease?"* |
 | 🎙️ | **Voice notes** | Transcribes them with Whisper and saves the content like text | *"What was that idea I had on my run?"* |
 | 🖼️ | **Photos** — receipts, whiteboards, documents | Describes the image in detail and indexes the description | *"Send me my passport photo"* — and gets the photo back |
+| 📄 | **PDFs** — contracts, statements, notes | Extracts the text and saves what matters | *"What was the deductible on that policy PDF?"* |
 | 🔗 | **Links** | Fetches the page and saves a summary with the URL | *"That article about distributed databases"* |
 | ⏰ | **Reminders** — *"every Monday at 9"*, *"tomorrow at 6pm"* | Schedules one-shot or recurring reminders | They arrive in the same chat |
 | 📝 | **Lists and files** — *"keep my todos in todos.md"* | Maintains your own notes inside the vault, searchable like everything else | *"What's left on my todo list?"* |
 | 🧭 | **Preferences** — *"always reply in Spanish"* | Remembers how you want it to behave, in every future chat | — |
 
-Voice works in Telegram, WhatsApp and Slack; in the terminal you save a photo by giving its path. Setup for each app is in [docs/platforms.md](docs/platforms.md).
+Voice and PDFs work in Telegram, WhatsApp and Slack; in the terminal you save a photo by giving its path. Setup for each app is in [docs/platforms.md](docs/platforms.md).
 
 ## How memory works
 

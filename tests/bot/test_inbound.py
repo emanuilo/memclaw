@@ -45,6 +45,10 @@ class TestAgentsFile:
         content = self._read_agents(tmp_config)
         assert "Voice message" in content
 
+    def test_mentions_pdf_not_saved(self, tmp_config):
+        content = self._read_agents(tmp_config)
+        assert "[PDF]" in content
+
     def test_mentions_link_not_saved(self, tmp_config):
         content = self._read_agents(tmp_config)
         assert "Link summary" in content

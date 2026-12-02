@@ -1,8 +1,9 @@
 """What every chat platform does with a message, apart from the platform I/O.
 
 A platform module receives a message, downloads its media and sends the
-reply. Everything in between is here: voice to text, link summaries, the
-prompt the agent gets, the agent call, and reminder delivery.
+reply. Everything in between is here: voice to text, PDF text extraction,
+link summaries, the prompt the agent gets, the agent call, and reminder
+delivery.
 
 The prompt texts are part of the agent's instructions (AGENTS.md tells it
 that content marked "NOT been saved yet" is for it to save or not), so they
@@ -24,6 +25,7 @@ from ..config import MemclawConfig
 from ..openai_client import OpenAIClient
 from ..reminders import ReminderScheduler
 from .links import LinkProcessor
+from .pdf import MAX_PDF_BYTES, PDF_TOO_LARGE, PdfText, extract_pdf_text
 
 TRANSCRIPTION_FAILED = (
     "I couldn't transcribe that voice message. "
@@ -92,6 +94,38 @@ class Inbound:
             "\nThis transcription has NOT been saved yet. Save it if the content is worth remembering."
             + "".join(await self._link_notes(transcript))
         )
+
+    def pdf_size_error(self, size: int | None) -> str | None:
+        """User-facing error when *size* (bytes) is known and over the limit."""
+        if size is not None and size > MAX_PDF_BYTES:
+            return PDF_TOO_LARGE
+        return None
+
+    def read_pdf(self, data: bytes) -> PdfText:
+        """Text from a PDF, or a PdfText.error the platform should reply with."""
+        return extract_pdf_text(data)
+
+    async def pdf_prompt(
+        self,
+        text: str,
+        *,
+        filename: str = "document.pdf",
+        caption: str = "",
+        truncated: bool = False,
+    ) -> str:
+        """Extracted PDF text for the agent; the agent decides whether to save it."""
+        header = f"[PDF] {filename}"
+        if truncated:
+            header += " (text truncated to fit)"
+        parts = [header]
+        if caption:
+            parts.append(f"Caption: {caption}")
+        parts.append(text)
+        parts.append(
+            "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
+        )
+        body = "\n".join(parts)
+        return body + "".join(await self._link_notes(f"{caption}\n{text}"))
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str | None:
         """The voice message's text, or None if Whisper failed (logged; the
