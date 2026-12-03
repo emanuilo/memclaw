@@ -89,13 +89,13 @@ class FakeMediaIndex:
         self.rows: list[dict] = []
         self.fail = False
 
-    def find_platform_media(self, platform, kind, content_hash):
+    def find_media(self, platform, kind, content_hash):
         for i, row in enumerate(self.rows, 1):
             if (row["platform"], row["kind"], row["content_hash"]) == (platform, kind, content_hash):
                 return i
         return None
 
-    async def store_platform_image(self, platform, media_ref, description, caption=None, pdf=None):
+    async def store_media(self, platform, media_ref, description, caption=None, pdf=None):
         kind, filename, content_hash = "pdf", pdf.filename, pdf.content_hash
         if self.fail:
             raise RuntimeError("embedding API down")
@@ -676,7 +676,7 @@ async def test_pdf_note(chat):
     [row] = chat.agent.index.rows
     assert call["image_b64"] is None and call["chat_id"] == chat.chat_id
     assert "The original PDF file is saved (pdf id 1)." in call["prompt"]
-    assert "pdf_search and pdf_send" in call["prompt"]
+    assert "media_search and media_send" in call["prompt"]
     assert PDF_BODY in call["prompt"]
     assert "NOT been saved yet" in call["prompt"]
     # The URL is in the PDF's text, not the caption, so it is not summarized.

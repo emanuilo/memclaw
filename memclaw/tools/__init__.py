@@ -1,6 +1,6 @@
 """The tools the Memclaw agent can call.
 
-One module per kind of tool (`memory`, `images`, `pdfs`, `files`, `reminders`),
+One module per kind of tool (`memory`, `images`, `media`, `files`, `reminders`),
 each listing its tools' definitions and code; `catalog` puts them in order
 and `ToolExecutor` runs a call against a `ToolContext`. Other code uses
 what this package exports, not the modules inside.

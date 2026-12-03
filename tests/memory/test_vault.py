@@ -91,7 +91,9 @@ def test_status_rows(tmp_config: MemclawConfig):
 
     assert store_rows["Memory directory"] == tmp_config.memory_dir
     assert store_rows["Memory files"] == 2  # MEMORY.md and today's note
-    assert index_rows == {"Indexed chunks": 0, "Stored images": 0, "Database": tmp_config.db_path}
+    assert index_rows == {
+        "Indexed chunks": 0, "Stored images": 0, "Stored PDFs": 0, "Database": tmp_config.db_path,
+    }
 
 
 def test_closing_the_vault_closes_the_index(tmp_config: MemclawConfig):

@@ -166,7 +166,7 @@ class Inbound:
         stored; the extracted text is left for the agent."""
         index = self.agent.index
         content_hash = hashlib.sha256(data).hexdigest()
-        existing = index.find_platform_media(self.platform, "pdf", content_hash)
+        existing = index.find_media(self.platform, "pdf", content_hash)
         if existing is not None:
             return existing
         saved: Path | None = None
@@ -176,7 +176,7 @@ class Inbound:
                     raise ValueError("accept_pdf needs media_ref or media_dir")
                 saved = save_media(media_dir, data, ".pdf")
                 media_ref = str(saved)
-            return await index.store_platform_image(
+            return await index.store_media(
                 self.platform, media_ref,
                 registry_description(filename, result.text, caption, result.error),
                 caption or None, PdfMeta(filename, content_hash),
@@ -206,7 +206,7 @@ class Inbound:
         if pdf_id is not None:
             parts.append(
                 f"The original PDF file is saved (pdf id {pdf_id}). "
-                "Send it back with pdf_search and pdf_send."
+                "Send it back with media_search and media_send."
             )
         else:
             parts.append("The original PDF file could not be kept, so it can't be sent back.")
