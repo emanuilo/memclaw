@@ -190,13 +190,13 @@ async def test_image_search_is_scoped_to_platform(vault):
     """An image saved on WhatsApp can't be sent through Telegram."""
     index = MemoryIndex(vault)
     search = HybridSearch(vault, index)
-    await index.store_platform_image("whatsapp", "wa-media-1", "A whiteboard with sprint planning notes")
-    await index.store_platform_image("telegram", "tg-file-1", "A whiteboard with sprint planning sticky notes")
+    await index.store_media("whatsapp", "wa-media-1", "A whiteboard with sprint planning notes")
+    await index.store_media("telegram", "tg-file-1", "A whiteboard with sprint planning sticky notes")
     found: list[dict] = []
     tools = ToolExecutor(ToolContext(vault, MemoryStore(vault), index, search, found, platform="telegram"))
-    out = await tools.execute("image_search", {"query": "sprint planning whiteboard"})
+    out = await tools.execute("media_search", {"query": "sprint planning whiteboard"})
     assert "id 2 " in out and "id 1 " not in out
-    await tools.execute("image_send", {"ids": [1, 2]})
+    await tools.execute("media_send", {"ids": [1, 2]})
     assert found and {img["platform"] for img in found} == {"telegram"}
     assert index.get_stats()["images"] == 2
     index.close()

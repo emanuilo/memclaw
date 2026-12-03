@@ -170,8 +170,8 @@ ignore_names = [
 "model / effort selection" = { terms = ["set_model", "set_effort", "list_models", "effort_levels"], home = "memclaw/backends/model_selection.py" }
 "chat platforms" = { terms = ["telegram", "slack", "whatsapp"], home = "memclaw/bot/__init__.py" }
 "voice transcription" = { terms = ["whisper", "transcri"], home = "memclaw/bot/inbound.py" }
-"PDF attachments" = { terms = ["extract_pdf_text", "pdf_prompt", "pdf_send", "finish_pdf"], home = "memclaw/bot/pdf.py" }
-"images" = { terms = ["image_save", "image_search", "platform_image"], home = "memclaw/memory/index.py" }
+"PDF attachments" = { terms = ["extract_pdf_text", "pdf_prompt", "accept_pdf"], home = "memclaw/bot/pdf.py" }
+"photos and PDFs kept from chat" = { terms = ["image_save", "media_search", "store_media"], home = "memclaw/memory/index.py" }
 "agent tools" = { terms = ["TOOL_DEFINITIONS", "ToolExecutor"], home = "memclaw/tools/catalog.py" }
 "conversations / sessions" = { terms = ["SessionStore", "session_key", "reset_session"], home = "memclaw/sessions.py" }
 "setup wizard" = { terms = ["run_setup", "wizard", "needs_setup"], home = "memclaw/setup/wizard.py" }
@@ -319,8 +319,8 @@ protected_modules = [
     "memclaw.tools.executor",
     "memclaw.tools.files",
     "memclaw.tools.images",
+    "memclaw.tools.media",
     "memclaw.tools.memory",
-    "memclaw.tools.pdfs",
     "memclaw.tools.reminders",
 ]
 allowed_importers = ["memclaw.tools"]

@@ -246,13 +246,13 @@ Memclaw can also store and retrieve images sent through Telegram, WhatsApp or Sl
 When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, and saves (`image_save`):
 
 1. The description as a text entry in the daily file.
-2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `platform_images` table.
+2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `media` table (named `platform_images` before PDFs were kept there; it is renamed in place on startup).
 
 For local images (CLI mode), the file path and any caption are saved the same way, under the platform `local`.
 
 ### Retrieval
 
-When you ask "show me that photo of the sunset," the agent runs `image_search`: a vector search over the `platform_images` table using the query's embedding, limited to images saved on the platform you're talking on (a Telegram `file_id` can't be sent through Slack; the terminal searches every platform). It returns the 5 closest images with their ids and descriptions and sends nothing. The agent reads the descriptions and calls `image_send` with the ids of the images that are what you asked for — a similarity score alone can't tell your passport from your ID card when both descriptions mention your name — and each image goes out at most once per reply, even after several searches.
+When you ask "show me that photo of the sunset," the agent runs `media_search`: a vector search over the `media` table (photos and PDFs together) using the query's embedding, limited to files saved on the platform you're talking on (a Telegram `file_id` can't be sent through Slack; the terminal searches every platform). It returns the 5 closest files with their ids, kind and descriptions and sends nothing. The agent reads the descriptions and calls `media_send` with the ids of the files that are what you asked for — a similarity score alone can't tell your passport from your ID card when both descriptions mention your name — and each file goes out at most once per reply, even after several searches.
 
 ---
 
@@ -322,8 +322,8 @@ User Message (chat → session key)
 │           ├─ memory_save   → append to today's daily file → index
 │           ├─ memory_search → run full search pipeline
 │           ├─ image_save    → store image metadata
-│           ├─ image_search  → vector search over image descriptions (candidates)
-│           └─ image_send    → send the chosen images with the reply
+│           ├─ media_search  → vector search over photo and PDF descriptions (candidates)
+│           └─ media_send    → send the chosen photos / PDFs with the reply
 ├─ 4. Save the session id + AGENTS.md / MEMORY.md hashes
 ├─ 5. Schedule consolidation in the background (if threshold reached)
 │

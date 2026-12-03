@@ -110,7 +110,7 @@ async def test_pdf_prompt_marks_not_saved():
     )
     assert prompt.startswith(
         "[PDF] lease.pdf\nThe original PDF file is saved (pdf id 3). "
-        "Send it back with pdf_search and pdf_send.\nCaption: keep this\nlease ends in June\n"
+        "Send it back with media_search and media_send.\nCaption: keep this\nlease ends in June\n"
     )
     assert "NOT been saved yet" in prompt
 

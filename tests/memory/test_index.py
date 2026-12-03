@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -200,32 +201,55 @@ class TestIndexScope:
 
     @pytest.mark.asyncio
     async def test_stats_count_images_from_every_platform(self, idx: MemoryIndex):
-        await idx.store_platform_image("whatsapp", "wa-1", "a cat")
-        await idx.store_platform_image("telegram", "tg-1", "a dog")
+        await idx.store_media("whatsapp", "wa-1", "a cat")
+        await idx.store_media("telegram", "tg-1", "a dog")
         assert idx.get_stats()["images"] == 2
 
     @pytest.mark.asyncio
-    async def test_pdfs_are_stored_apart_from_images(self, idx: MemoryIndex):
-        image_id = await idx.store_platform_image("telegram", "tg-1", "a cat")
-        pdf_id = await idx.store_platform_image(
+    async def test_photos_and_pdfs_share_one_store(self, idx: MemoryIndex):
+        image_id = await idx.store_media("telegram", "tg-1", "a cat")
+        pdf_id = await idx.store_media(
             "telegram", "tg-pdf", "PDF: the lease", None, PdfMeta("lease.pdf", "abc"),
         )
         # Telegram gives a re-sent file a new file_id; the bytes are the same.
-        again = await idx.store_platform_image(
+        again = await idx.store_media(
             "telegram", "tg-pdf-2", "PDF: the lease again", None, PdfMeta("lease.pdf", "abc"),
         )
         assert again == pdf_id  # the same file is not stored twice
-        assert idx.find_platform_media("telegram", "pdf", "abc") == pdf_id
-        assert idx.find_platform_media("slack", "pdf", "abc") is None
-        assert idx.get_stats()["images"] == 1
-        images = idx.search_platform_images(await idx.get_embedding("lease"), kind="image")
-        pdfs = idx.search_platform_images(await idx.get_embedding("lease"), kind="pdf")
-        assert [item["id"] for item in images] == [image_id]
-        assert [(item["id"], item["filename"], item["kind"]) for item in pdfs] == [
-            (pdf_id, "lease.pdf", "pdf"),
-        ]
-        assert idx.get_platform_images([pdf_id], platform="telegram") == []
-        assert idx.get_platform_images([pdf_id], platform="telegram", kind="pdf")[0]["media_ref"] == "tg-pdf"
+        assert idx.find_media("telegram", "pdf", "abc") == pdf_id
+        assert idx.find_media("slack", "pdf", "abc") is None
+        assert (idx.get_stats()["images"], idx.get_stats()["pdfs"]) == (1, 1)
+        found = idx.search_media(await idx.get_embedding("lease"))
+        assert {(item["id"], item["kind"]) for item in found} == {(image_id, "image"), (pdf_id, "pdf")}
+        [pdf] = idx.get_media([pdf_id], platform="telegram")
+        assert (pdf["media_ref"], pdf["filename"], pdf["kind"]) == ("tg-pdf", "lease.pdf", "pdf")
+
+
+class TestMediaMigration:
+    def test_platform_images_is_renamed_with_its_rows(self, cfg: MemclawConfig):
+        """A database from before PDFs keeps every image, id and caption."""
+        cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
+        old = sqlite3.connect(cfg.db_path)
+        old.execute(
+            "CREATE TABLE platform_images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "platform TEXT NOT NULL, media_ref TEXT NOT NULL, description TEXT NOT NULL, "
+            "caption TEXT, embedding BLOB, created_at TEXT DEFAULT (datetime('now')))"
+        )
+        old.execute(
+            "INSERT INTO platform_images (id, platform, media_ref, description, caption) "
+            "VALUES (7, 'whatsapp', '/m/a.jpg', 'Image: a cat', 'Tom')"
+        )
+        old.commit()
+        old.close()
+        index = MemoryIndex(cfg)
+        tables = {row[0] for row in index.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "platform_images" not in tables
+        [row] = index.get_media([7])
+        assert (row["platform"], row["media_ref"], row["caption"], row["kind"]) == (
+            "whatsapp", "/m/a.jpg", "Tom", "image",
+        )
+        index.close()
+        MemoryIndex(cfg).close()  # opening again is a no-op
 
 
 class TestSearchQueries:
