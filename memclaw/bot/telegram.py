@@ -39,6 +39,7 @@ from .commands import (
     unsupported,
 )
 from .inbound import TRANSCRIPTION_FAILED, Inbound, is_allowed
+from .pdf import PDF_TOO_LARGE
 
 
 async def _typing_loop(bot, chat_id: int):
@@ -387,22 +388,23 @@ class TelegramBot:
 
         doc = message.document
         filename = doc.file_name or "document.pdf"
-        caption = message.caption or ""
         logger.info(f"PDF from user {_who(update)}: {filename}")
-
         if err := self.inbound.pdf_size_error(doc.file_size):
             await message.reply_text(err)
             return
-
-        file = await context.bot.get_file(doc.file_id)
-        pdf_bytes = bytes(await file.download_as_bytearray())
-        result = self.inbound.read_pdf(pdf_bytes)
-        if reply := self.inbound.discard_pdf(result):
-            await message.reply_text(reply)
+        try:
+            file = await context.bot.get_file(doc.file_id)
+            pdf_bytes = bytes(await file.download_as_bytearray())
+        except Exception as exc:
+            # The Bot API refuses files over 20 MB ("File is too big"),
+            # which is how an unknown file_size ends up here.
+            logger.exception(f"Failed to download PDF {filename}: {exc}")
+            too_big = "too big" in str(exc).lower()
+            await message.reply_text(PDF_TOO_LARGE if too_big else "Sorry, I couldn't download that PDF.")
             return
         # Telegram keeps the file; the file_id is how we send it back (like photos).
-        intake = await self.inbound.finish_pdf(
-            result, media_ref=doc.file_id, filename=filename, caption=caption,
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=filename, caption=message.caption or "", media_ref=doc.file_id,
         )
         if intake.reply:
             await message.reply_text(intake.reply)

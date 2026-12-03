@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
-from memclaw.memory import MemoryIndex
+from memclaw.memory import MemoryIndex, PdfMeta
 
 
 @pytest.fixture
@@ -208,12 +208,15 @@ class TestIndexScope:
     async def test_pdfs_are_stored_apart_from_images(self, idx: MemoryIndex):
         image_id = await idx.store_platform_image("telegram", "tg-1", "a cat")
         pdf_id = await idx.store_platform_image(
-            "telegram", "tg-pdf", "PDF: the lease", None, kind="pdf", filename="lease.pdf",
+            "telegram", "tg-pdf", "PDF: the lease", None, PdfMeta("lease.pdf", "abc"),
         )
+        # Telegram gives a re-sent file a new file_id; the bytes are the same.
         again = await idx.store_platform_image(
-            "telegram", "tg-pdf", "PDF: the lease again", None, kind="pdf", filename="lease.pdf",
+            "telegram", "tg-pdf-2", "PDF: the lease again", None, PdfMeta("lease.pdf", "abc"),
         )
         assert again == pdf_id  # the same file is not stored twice
+        assert idx.find_platform_media("telegram", "pdf", "abc") == pdf_id
+        assert idx.find_platform_media("slack", "pdf", "abc") is None
         assert idx.get_stats()["images"] == 1
         images = idx.search_platform_images(await idx.get_embedding("lease"), kind="image")
         pdfs = idx.search_platform_images(await idx.get_embedding("lease"), kind="pdf")

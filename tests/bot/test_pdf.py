@@ -16,6 +16,7 @@ from memclaw.bot.pdf import (
     PDF_NO_TEXT,
     PDF_TOO_LARGE,
     extract_pdf_text,
+    registry_description,
 )
 
 
@@ -105,10 +106,34 @@ async def test_pdf_prompt_marks_not_saved():
     inbound._link_notes = _no_links
 
     prompt = await inbound.pdf_prompt(
-        "lease ends in June", filename="lease.pdf", caption="keep this",
+        "lease ends in June", filename="lease.pdf", caption="keep this", pdf_id=3,
     )
-    assert prompt.startswith("[PDF] lease.pdf\nCaption: keep this\nlease ends in June\n")
+    assert prompt.startswith(
+        "[PDF] lease.pdf\nThe original PDF file is saved (pdf id 3). "
+        "Send it back with pdf_search and pdf_send.\nCaption: keep this\nlease ends in June\n"
+    )
     assert "NOT been saved yet" in prompt
+
+
+@pytest.mark.asyncio
+async def test_pdf_prompt_summarizes_links_in_the_caption_only():
+    seen: list[str] = []
+
+    async def links(text: str) -> list[str]:
+        seen.append(text)
+        return []
+
+    inbound = Inbound.__new__(Inbound)
+    inbound._link_notes = links
+    await inbound.pdf_prompt("see https://in-the-doc.example", filename="a.pdf")
+    await inbound.pdf_prompt("see https://in-the-doc.example", filename="a.pdf", caption="from https://c.example")
+    assert seen == ["from https://c.example"]
+
+
+def test_registry_description_leads_with_name_and_caption():
+    text = registry_description("lease.pdf", "x" * 20_000, "my lease", None)
+    assert text.startswith("PDF: lease.pdf\nCaption: my lease\nxxx")
+    assert registry_description("a.pdf", "", "", PDF_ENCRYPTED).startswith("PDF: a.pdf\n")
 
 
 @pytest.mark.asyncio

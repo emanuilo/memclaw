@@ -17,8 +17,9 @@ from pypdf.errors import PdfReadError
 # Big enough for typical personal docs; small enough to parse safely in-process.
 # Telegram's getFile limit is 20 MB, so this also keeps us under that.
 MAX_PDF_BYTES = 10 * 1024 * 1024
-# Cap how much extracted text we put in the agent prompt.
-MAX_PDF_CHARS = 100_000
+# Cap how much extracted text goes in the agent prompt (about 5k tokens), so
+# one long PDF doesn't fill the conversation; the prompt says when it was cut.
+MAX_PDF_CHARS = 20_000
 
 PDF_TOO_LARGE = (
     f"That PDF is too large for me to read (max {MAX_PDF_BYTES // (1024 * 1024)} MB). "
@@ -60,16 +61,18 @@ def is_hard_reject(error: str | None) -> bool:
 
 
 def registry_description(filename: str, text: str, caption: str, error: str | None) -> str:
-    """Text stored with the file so a later search can find it."""
-    if error == PDF_ENCRYPTED:
-        body = f"Password-protected PDF {filename}"
-    elif error == PDF_NO_TEXT:
-        body = f"PDF {filename} with no extractable text"
-    else:
-        body = text[:INDEX_DESCRIPTION_CHARS]
+    """Text stored with the file so a later search can find it. The file
+    name and caption come first: they are what the user will ask for it by."""
+    lines = [f"PDF: {filename}"]
     if caption:
-        body += f"\nCaption: {caption}"
-    return f"PDF: {body}"
+        lines.append(f"Caption: {caption}")
+    if error == PDF_ENCRYPTED:
+        lines.append("Password-protected, no text")
+    elif error == PDF_NO_TEXT:
+        lines.append("No extractable text")
+    else:
+        lines.append(text[:INDEX_DESCRIPTION_CHARS])
+    return "\n".join(lines)
 
 
 def extract_pdf_text(data: bytes) -> PdfText:

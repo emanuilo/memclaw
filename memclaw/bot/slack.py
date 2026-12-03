@@ -197,13 +197,9 @@ class SlackBot:
             await thread.reply("Sorry, I couldn't download that PDF.")
             return
 
-        result = self.inbound.read_pdf(pdf_bytes)
-        if reply := self.inbound.discard_pdf(result):
-            await thread.reply(reply)
-            return
-        local_path = save_media(self.config.slack_media_dir, pdf_bytes, ".pdf")
-        intake = await self.inbound.finish_pdf(
-            result, media_ref=str(local_path), filename=file_name, caption=caption,
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=file_name, caption=caption,
+            media_dir=self.config.slack_media_dir,
         )
         if intake.reply:
             await thread.reply(intake.reply)
@@ -235,8 +231,12 @@ class SlackBot:
             logger.exception("Failed to download Slack file: {exc}", exc=exc)
             return None
 
-    async def _upload_and_share_image(self, thread: _Thread, image_path: str, caption: str | None = None):
-        """Upload a local image to Slack and share it in a channel."""
+    async def _upload_and_share_image(
+        self, thread: _Thread, image_path: str, caption: str | None = None,
+        filename: str | None = None,
+    ):
+        """Upload a local image or PDF to Slack and share it in a channel,
+        under *filename* (the name it was received with) when known."""
         path = Path(image_path)
         if not path.exists():
             logger.error("Image file not found for Slack upload: {p}", p=image_path)
@@ -246,7 +246,7 @@ class SlackBot:
             result = await self.app.client.files_upload_v2(
                 channel=thread.channel,
                 file=str(path),
-                filename=path.name,
+                filename=filename or path.name,
                 initial_comment=caption or "",
                 thread_ts=thread.ts if thread.ts else None,
             )
@@ -263,7 +263,9 @@ class SlackBot:
             kind = "PDF" if img.get("kind") == "pdf" else "image"
 
             if platform == "slack":
-                await self._upload_and_share_image(thread, media_ref, caption)
+                await self._upload_and_share_image(
+                    thread, media_ref, caption, filename=img.get("filename"),
+                )
             else:
                 # For images from other platforms (e.g. Telegram file_ids),
                 # include a note in the text response

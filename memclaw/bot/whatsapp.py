@@ -52,9 +52,10 @@ def _document_size(doc) -> int | None:
     return int(file_length)
 
 
-async def _download(cli: NewAClient, ev: MessageEv, sorry: str) -> bytes | None:
+async def _download(cli: NewAClient, ev: MessageEv, sorry: str, message=None) -> bytes | None:
+    """The media of *message* (default: the event's own message)."""
     try:
-        return await cli.download_any(ev.Message)
+        return await cli.download_any(message if message is not None else ev.Message)
     except Exception as exc:
         logger.exception("Failed to download WhatsApp file: {exc}", exc=exc)
         await cli.reply_message(sorry, ev)
@@ -132,7 +133,11 @@ class WhatsAppBot:
             await self._handle_audio(cli, ev)
             return
         if msg.documentMessage.ListFields():
-            await self._handle_document(cli, ev)
+            await self._handle_document(cli, ev, msg)
+            return
+        # A document sent with a caption arrives wrapped in its own message.
+        if msg.documentWithCaptionMessage.message.documentMessage.ListFields():
+            await self._handle_document(cli, ev, msg.documentWithCaptionMessage.message)
             return
 
         text = msg.conversation or msg.extendedTextMessage.text
@@ -194,8 +199,10 @@ class WhatsAppBot:
 
         await self._answer(cli, ev, await self.inbound.voice_prompt(text))
 
-    async def _handle_document(self, cli: NewAClient, ev: MessageEv):
-        doc = ev.Message.documentMessage
+    async def _handle_document(self, cli: NewAClient, ev: MessageEv, holder):
+        """*holder* is the message carrying the documentMessage: the event's
+        own, or the inner one of a documentWithCaptionMessage."""
+        doc = holder.documentMessage
         filename = str(doc.fileName or doc.title or "document.pdf")
         if not _is_pdf(doc, filename):
             logger.debug("Ignoring non-PDF WhatsApp document: {f}", f=filename)
@@ -205,19 +212,12 @@ class WhatsAppBot:
         if err := self.inbound.pdf_size_error(_document_size(doc)):
             await cli.reply_message(err, ev)
             return
-        pdf_bytes = await _download(cli, ev, "Sorry, I couldn't download that PDF.")
+        pdf_bytes = await _download(cli, ev, "Sorry, I couldn't download that PDF.", holder)
         if pdf_bytes is None:
             return
-        await self._accept_pdf(cli, ev, pdf_bytes, filename, doc.caption or "")
-
-    async def _accept_pdf(self, cli: NewAClient, ev: MessageEv, pdf_bytes: bytes, filename: str, caption: str):
-        result = self.inbound.read_pdf(pdf_bytes)
-        if reply := self.inbound.discard_pdf(result):
-            await cli.reply_message(reply, ev)
-            return
-        local_path = save_media(self.config.whatsapp_media_dir, pdf_bytes, ".pdf")
-        intake = await self.inbound.finish_pdf(
-            result, media_ref=str(local_path), filename=filename, caption=caption,
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=filename, caption=doc.caption or "",
+            media_dir=self.config.whatsapp_media_dir,
         )
         if intake.reply:
             await cli.reply_message(intake.reply, ev)
