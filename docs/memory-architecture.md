@@ -39,11 +39,14 @@ The conversation is bounded only by the backend's own context management (e.g. C
 
 The system prompt is **static for a session**, so the backend can prompt-cache it. It is built when a session is created and contains:
 
-1. **AGENTS.md** — your behavioural instructions (editable via the `update_instructions` tool).
-2. Reply-formatting rules and a description of the per-message context block.
-3. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
+1. **AGENTS.md** — yours: the persona and your behavioural instructions (editable via the `update_instructions` tool). It names no tools.
+2. **Memclaw's rules** — which tool to use when, what to save, the filesystem boundary. They are in the code, so they change with the tools; AGENTS.md wins on style and standing instructions.
+3. Reply-formatting rules and a description of the per-message context block.
+4. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
 
 The template, and the fingerprint described above, are in `memclaw/instructions.py`.
+
+Until December 2026 the rules lived in AGENTS.md, which is copied once at setup, so old installs kept old tool names. On startup, an AGENTS.md that starts with one of those shipped defaults, unedited, is slimmed to today's default; anything appended after it (your instructions) is kept. An edited file is left alone.
 
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 

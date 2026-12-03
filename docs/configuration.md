@@ -74,7 +74,7 @@ Search and memory tuning (weights, decay, chunk sizes) is listed in the [Memory 
 ├── .env                   # Saved config and keys
 ├── MEMORY.md              # Profile + index, written only by consolidation
 ├── .history/              # MEMORY.md before each consolidation (last 60)
-├── AGENTS.md              # Agent instructions + your saved preferences
+├── AGENTS.md              # Persona + your saved preferences (yours to edit)
 ├── memclaw.db             # SQLite index (embeddings + FTS5, images, reminders)
 ├── meta.json              # Consolidation progress
 ├── sessions.json          # Conversation session per chat
