@@ -1,5 +1,5 @@
-"""Tools for PDFs received in chat: register one that failed to register
-on its own, find stored ones, and queue them to be sent with the reply."""
+"""Tools for PDFs received in chat: find stored ones and queue them to be
+sent with the reply. The chat pipeline stores each PDF as it arrives."""
 
 from __future__ import annotations
 
@@ -7,32 +7,10 @@ from typing import Any
 
 from loguru import logger
 
-from .context import Tool, ToolContext, index_written
+from .context import Tool, ToolContext
 from .images import format_media_matches
 
 _PDF_CANDIDATES = 5
-
-PDF_SAVE: dict[str, Any] = {
-    "name": "pdf_save",
-    "description": (
-        "Register a PDF the user sent so it can be sent back later. "
-        "Call this only when the prompt says the file is saved at media_ref "
-        "but gives no pdf id. Pass media_ref verbatim and a short description."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "description": {"type": "string", "description": "What the PDF is"},
-            "media_ref": {
-                "type": "string",
-                "description": "Opaque reference (file_id or local path) from the prompt",
-            },
-            "filename": {"type": "string", "description": "Original file name, if known"},
-            "caption": {"type": "string", "description": "Optional caption"},
-        },
-        "required": ["description", "media_ref"],
-    },
-}
 
 PDF_SEARCH: dict[str, Any] = {
     "name": "pdf_search",
@@ -71,25 +49,6 @@ PDF_SEND: dict[str, Any] = {
 }
 
 
-async def pdf_save(ctx: ToolContext, args: dict) -> str:
-    description: str = args["description"]
-    media_ref: str = args["media_ref"]
-    caption: str = args.get("caption", "")
-    filename: str = args.get("filename") or "document.pdf"
-    platform = ctx.platform or "local"
-    combined = f"PDF: {description}"
-    if caption:
-        combined += f" Caption: {caption}"
-    pdf_id = await ctx.index.store_platform_image(
-        platform, media_ref, combined, caption,
-        kind="pdf", filename=filename,
-    )
-    store_path = ctx.store.save(combined, entry_type="pdf")
-    note = await index_written(ctx, store_path)
-    logger.info("  → pdf_save({platform}) id {pdf_id}", platform=platform, pdf_id=pdf_id)
-    return f"PDF saved (id {pdf_id}): {description[:100]}{note}"
-
-
 async def pdf_search(ctx: ToolContext, args: dict) -> str:
     candidates = await ctx.search.search_images(
         args["query"], limit=_PDF_CANDIDATES, platform=ctx.platform, kind="pdf",
@@ -113,7 +72,6 @@ async def pdf_send(ctx: ToolContext, args: dict) -> str:
 
 
 TOOLS = [
-    Tool(PDF_SAVE, pdf_save, "Saving the PDF"),
     Tool(PDF_SEARCH, pdf_search, "Searching PDFs", "query"),
     Tool(PDF_SEND, pdf_send, "Sending PDFs"),
 ]

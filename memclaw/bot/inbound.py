@@ -12,7 +12,9 @@ are written once, here.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,7 @@ from loguru import logger
 from ..agent import MemclawAgent
 from ..backends.base import ProgressCallback
 from ..config import MemclawConfig
+from ..memory import PdfMeta
 from ..openai_client import OpenAIClient
 from ..reminders import ReminderScheduler
 from .links import LinkProcessor
@@ -46,7 +49,7 @@ NEW_CONVERSATION = "Started a new conversation."
 
 @dataclass(frozen=True)
 class PdfIntake:
-    """What to do with a PDF that was small enough to download.
+    """What to do with a PDF that was received.
 
     *reply* is a message for the user and ends the turn (no agent). *prompt*
     is the agent turn for a PDF whose text was extracted.
@@ -54,6 +57,7 @@ class PdfIntake:
 
     reply: str | None = None
     prompt: str | None = None
+
 
 SendText = Callable[[str, str], Awaitable[None]]  # (chat id, text)
 
@@ -122,59 +126,66 @@ class Inbound:
             return PDF_TOO_LARGE
         return None
 
-    def read_pdf(self, data: bytes) -> PdfText:
-        """Text from a PDF, or a PdfText.error the platform should reply with."""
-        return extract_pdf_text(data)
-
-    @staticmethod
-    def discard_pdf(result: PdfText) -> str | None:
-        """The reply for a PDF we refuse to keep (oversized or corrupt)."""
-        if is_hard_reject(result.error):
-            return result.error
-        return None
-
-    async def finish_pdf(
-        self, result: PdfText, *, media_ref: str, filename: str, caption: str = "",
+    async def accept_pdf(
+        self,
+        data: bytes,
+        *,
+        filename: str,
+        caption: str = "",
+        media_ref: str | None = None,
+        media_dir: Path | None = None,
     ) -> PdfIntake:
-        """Register a keepable PDF (text, encrypted, or image-only) and say
-        what the platform should do next. The caller has already rejected
-        oversized and corrupt files."""
-        pdf_id = await self._register_pdf(
-            media_ref=media_ref, filename=filename, caption=caption,
-            description=registry_description(filename, result.text, caption, result.error),
+        """Read a received PDF, keep the file and say what to do next.
+
+        The file is kept by *media_ref* when the platform already holds it
+        (a Telegram file_id), or else written under *media_dir*. A file that
+        was received before (same bytes) keeps its first row and copy.
+        Oversized and corrupt files are not kept.
+        """
+        result = await asyncio.to_thread(extract_pdf_text, data)
+        if is_hard_reject(result.error):
+            return PdfIntake(reply=result.error)
+        pdf_id = await self._keep_pdf(
+            data, result, filename=filename, caption=caption,
+            media_ref=media_ref, media_dir=media_dir,
         )
         if result.error:
-            reply = result.error
-            if pdf_id is not None:
-                reply = f"{reply}\n\n{PDF_KEPT}"
+            reply = f"{result.error}\n\n{PDF_KEPT}" if pdf_id is not None else result.error
             return PdfIntake(reply=reply)
         return PdfIntake(prompt=await self.pdf_prompt(
-            result.text, filename=filename, caption=caption, truncated=result.truncated,
-            media_ref=media_ref, pdf_id=pdf_id,
+            result.text, filename=filename, caption=caption,
+            truncated=result.truncated, pdf_id=pdf_id,
         ))
 
-    async def _register_pdf(
-        self, *, media_ref: str, filename: str, caption: str, description: str,
+    async def _keep_pdf(
+        self, data: bytes, result: PdfText, *, filename: str, caption: str,
+        media_ref: str | None, media_dir: Path | None,
     ) -> int | None:
-        """Store the file reference (like a photo's media_ref) and a one-line
-        memory note that points at it. The extracted text itself is left for
-        the agent. None if the registry write failed."""
+        """The PDF's id in the media registry, or None if it couldn't be
+        kept (logged). Only the file reference and a search description are
+        stored; the extracted text is left for the agent."""
+        index = self.agent.index
+        content_hash = hashlib.sha256(data).hexdigest()
+        existing = index.find_platform_media(self.platform, "pdf", content_hash)
+        if existing is not None:
+            return existing
+        saved: Path | None = None
         try:
-            pdf_id = await self.agent.index.store_platform_image(
-                self.platform, media_ref, description, caption or None,
-                kind="pdf", filename=filename,
+            if media_ref is None:
+                if media_dir is None:
+                    raise ValueError("accept_pdf needs media_ref or media_dir")
+                saved = save_media(media_dir, data, ".pdf")
+                media_ref = str(saved)
+            return await index.store_platform_image(
+                self.platform, media_ref,
+                registry_description(filename, result.text, caption, result.error),
+                caption or None, PdfMeta(filename, content_hash),
             )
         except Exception as exc:
             logger.exception("PDF registration failed: {exc}", exc=exc)
+            if saved is not None:
+                saved.unlink(missing_ok=True)
             return None
-        try:
-            path = self.agent.store.save(
-                f"PDF file kept: {filename} (pdf id {pdf_id}).", entry_type="pdf",
-            )
-            await self.agent.index.index_file(path)
-        except Exception as exc:
-            logger.exception("PDF memory note failed: {exc}", exc=exc)
-        return int(pdf_id)
 
     async def pdf_prompt(
         self,
@@ -183,27 +194,22 @@ class Inbound:
         filename: str = "document.pdf",
         caption: str = "",
         truncated: bool = False,
-        media_ref: str = "",
         pdf_id: int | None = None,
     ) -> str:
         """Extracted PDF text for the agent. The file is already stored;
-        the text is not, so the agent decides whether to save it."""
+        the text is not, so the agent decides whether to save it. Only the
+        caption gets link summaries: links inside the document are its text."""
         header = f"[PDF] {filename}"
         if truncated:
             header += " (text truncated to fit)"
         parts = [header]
-        if media_ref:
-            parts.append(f"media_ref={media_ref}")
-            if pdf_id is not None:
-                parts.append(
-                    f"The original PDF file is saved (pdf id {pdf_id}). "
-                    "Send it back with pdf_search and pdf_send."
-                )
-            else:
-                parts.append(
-                    "The original PDF file is saved at media_ref. "
-                    "Call pdf_save with that media_ref so it can be sent back."
-                )
+        if pdf_id is not None:
+            parts.append(
+                f"The original PDF file is saved (pdf id {pdf_id}). "
+                "Send it back with pdf_search and pdf_send."
+            )
+        else:
+            parts.append("The original PDF file could not be kept, so it can't be sent back.")
         if caption:
             parts.append(f"Caption: {caption}")
         parts.append(text)
@@ -211,7 +217,9 @@ class Inbound:
             "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
         )
         body = "\n".join(parts)
-        return body + "".join(await self._link_notes(f"{caption}\n{text}"))
+        if not caption:
+            return body
+        return body + "".join(await self._link_notes(caption))
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str | None:
         """The voice message's text, or None if Whisper failed (logged; the

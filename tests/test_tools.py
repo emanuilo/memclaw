@@ -144,19 +144,6 @@ class TestImageTools:
 
 class TestPdfTools:
     @pytest.mark.asyncio
-    async def test_pdf_save(self, config):
-        executor, store, index, _ = _executor(config)
-        index.store_platform_image.return_value = 4
-        out = await executor.execute(
-            "pdf_save", {"description": "Lease", "media_ref": "ref", "filename": "lease.pdf"},
-        )
-        assert out == "PDF saved (id 4): Lease"
-        index.store_platform_image.assert_awaited_once_with(
-            "telegram", "ref", "PDF: Lease", "", kind="pdf", filename="lease.pdf",
-        )
-        store.save.assert_called_once_with("PDF: Lease", entry_type="pdf")
-
-    @pytest.mark.asyncio
     async def test_pdf_search_and_send(self, config):
         found: list[dict] = []
         executor, _, index, search = _executor(config, found_images=found)

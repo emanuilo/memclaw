@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -101,7 +102,8 @@ def _create_schema(db: sqlite3.Connection) -> None:
                 embedding BLOB,
                 created_at TEXT DEFAULT (datetime('now')),
                 kind TEXT NOT NULL DEFAULT 'image',
-                filename TEXT
+                filename TEXT,
+                content_hash TEXT
             )
         """)
 
@@ -127,7 +129,7 @@ def _migrate_telegram_images(db: sqlite3.Connection) -> None:
 
 
 def _ensure_media_columns(db: sqlite3.Connection) -> None:
-    """Add kind/filename on databases created before PDFs were stored here."""
+    """Add kind/filename/content_hash on databases created before PDFs were stored here."""
     cols = {row[1] for row in db.execute("PRAGMA table_info(platform_images)")}
     if "kind" not in cols:
         db.execute(
@@ -135,6 +137,16 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         )
     if "filename" not in cols:
         db.execute("ALTER TABLE platform_images ADD COLUMN filename TEXT")
+    if "content_hash" not in cols:
+        db.execute("ALTER TABLE platform_images ADD COLUMN content_hash TEXT")
+
+
+@dataclass(frozen=True)
+class PdfMeta:
+    """A PDF's name, and its bytes' hash so a re-sent file is stored once."""
+
+    filename: str
+    content_hash: str
 
 
 def _image_dict(row: tuple, score: float | None = None) -> dict:
@@ -369,12 +381,35 @@ class MemoryIndex:
 
     async def store_platform_image(
         self, platform: str, media_ref: str, description: str, caption: str | None = None,
-        *, kind: str = "image", filename: str | None = None,
+        pdf: PdfMeta | None = None,
     ) -> int:
-        """Store an image or PDF reference and return its id. A repeated PDF keeps the same id."""
-        return await _store_media(
-            self, platform, media_ref, description, caption, kind_name=(kind, filename),
+        """Store an image (or, with *pdf*, a PDF) reference and return its id.
+        A PDF whose bytes are already stored on *platform* keeps its id."""
+        if pdf is not None:
+            existing = self.find_platform_media(platform, "pdf", pdf.content_hash)
+            if existing is not None:
+                return existing
+        embedding = await self.get_embedding(description)
+        cursor = self.db.execute(
+            "INSERT INTO platform_images "
+            "(platform, media_ref, description, caption, embedding, kind, filename, content_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (platform, media_ref, description, caption, self.serialize_embedding(embedding),
+             "pdf" if pdf else "image", pdf and pdf.filename, pdf and pdf.content_hash),
         )
+        self.db.commit()
+        if cursor.lastrowid is None:
+            raise RuntimeError("platform_images insert did not return an id")
+        return cursor.lastrowid
+
+    def find_platform_media(self, platform: str, kind: str, content_hash: str) -> int | None:
+        """The id of a stored file with these bytes (by hash), if any."""
+        row = self.db.execute(
+            "SELECT id FROM platform_images WHERE platform = ? AND kind = ? AND content_hash = ? "
+            "ORDER BY id LIMIT 1",
+            (platform, kind, content_hash),
+        ).fetchone()
+        return None if row is None else int(row[0])
 
     def search_platform_images(
         self, query_embedding: np.ndarray, limit: int = 5, platform: str | None = None,
@@ -412,32 +447,6 @@ class MemoryIndex:
 
     def close(self):
         self.db.close()
-
-
-async def _store_media(
-    index: MemoryIndex, platform: str, media_ref: str, description: str,
-    caption: str | None, *, kind_name: tuple[str, str | None],
-) -> int:
-    kind, filename = kind_name
-    if kind == "pdf":
-        existing = index.db.execute(
-            "SELECT id FROM platform_images WHERE platform = ? AND media_ref = ? AND kind = ?",
-            (platform, media_ref, kind),
-        ).fetchone()
-        if existing is not None:
-            return int(existing[0])
-    embedding = await index.get_embedding(description)
-    cursor = index.db.execute(
-        "INSERT INTO platform_images "
-        "(platform, media_ref, description, caption, embedding, kind, filename) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (platform, media_ref, description, caption, index.serialize_embedding(embedding), kind, filename),
-    )
-    index.db.commit()
-    row_id = cursor.lastrowid
-    if row_id is None:
-        raise RuntimeError("platform_images insert did not return an id")
-    return row_id
 
 
 def _search_media(

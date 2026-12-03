@@ -9,14 +9,12 @@ import memclaw.bot.inbound as inbound
 from memclaw.bot.inbound import is_allowed
 
 
-def test_pipeline_never_saves_message_text_on_its_own():
-    """Voice transcriptions, link summaries and photos are left for the agent
-    to save (spec #7: no double storage). A received PDF is the exception:
-    the file itself is registered (like a photo's media_ref) with a one-line
-    note, while the extracted text is still left for the agent."""
-    source = inspect.getsource(inbound)
-    assert source.count("store.save") == 1
-    assert "PDF file kept:" in source
+def test_pipeline_never_saves_on_its_own():
+    """Voice transcriptions, link summaries, photos and PDF text are left for
+    the agent to save (spec #7: no double storage): the prompts say they are
+    NOT saved yet (test_parity.py) and nothing here calls the store. (A PDF's
+    file reference goes in the media registry, like a photo's media_ref.)"""
+    assert "store.save" not in inspect.getsource(inbound)
 
 
 def test_is_allowed():
