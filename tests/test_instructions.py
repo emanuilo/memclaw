@@ -13,6 +13,7 @@ from memclaw.instructions import (
     instructions_fingerprint,
     load_agent_instructions,
     load_permanent_memory,
+    upgrade_agent_file,
 )
 
 
@@ -54,7 +55,8 @@ class TestAgentInstructions:
 class TestSystemPrompt:
     def test_holds_instructions_then_memory(self):
         prompt = build_system_prompt("You are Test.", "- likes tea")
-        assert prompt.startswith("You are Test.\n\n=== REPLY FORMATTING ===")
+        assert prompt.startswith("You are Test.\n\n=== MEMCLAW RULES ===")
+        assert prompt.index("=== MEMCLAW RULES ===") < prompt.index("=== REPLY FORMATTING ===")
         assert prompt.index("=== PERMANENT MEMORY (MEMORY.md) ===") < prompt.index("- likes tea")
 
     def test_explains_references(self):
@@ -64,3 +66,59 @@ class TestSystemPrompt:
         assert instructions_fingerprint("claude") == instructions_fingerprint("claude")
         assert instructions_fingerprint("claude") != instructions_fingerprint("cursor")
         assert len(instructions_fingerprint("claude")) == 16
+
+
+class TestAgentFileUpgrade:
+    OLD = "# Old default\n\n## Capabilities\n- use image_search\n\n## User instructions\n"
+
+    def _ship(self, monkeypatch, text: str):
+        import hashlib
+        monkeypatch.setattr(
+            "memclaw.instructions._SHIPPED_AGENT_FILES",
+            ((len(text), hashlib.sha256(text.encode()).hexdigest()),),
+        )
+
+    def _default(self) -> str:
+        import importlib.resources
+        return importlib.resources.files("memclaw.defaults").joinpath("AGENTS.md").read_text()
+
+    def test_old_default_is_slimmed_and_user_lines_kept(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        cfg.agent_file.write_text(self.OLD + "\n- Always answer in Serbian\n")
+        assert upgrade_agent_file(cfg) is True
+        text = cfg.agent_file.read_text()
+        assert text == self._default() + "\n- Always answer in Serbian\n"
+        assert "image_search" not in text
+        assert upgrade_agent_file(cfg) is False  # once only
+
+    def test_edited_file_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        edited = self.OLD.replace("Old default", "My own persona") + "\n- be brief\n"
+        cfg.agent_file.write_text(edited)
+        assert upgrade_agent_file(cfg) is False
+        assert cfg.agent_file.read_text() == edited
+
+    def test_new_install_is_untouched(self, cfg: MemclawConfig):
+        assert cfg.agent_file.read_text() == self._default()
+        assert upgrade_agent_file(cfg) is False
+
+    def test_missing_file(self, cfg: MemclawConfig):
+        cfg.agent_file.unlink()
+        assert upgrade_agent_file(cfg) is False
+
+
+class TestMemclawRules:
+    """The tool rules live in the system prompt, not in the user's AGENTS.md."""
+
+    def test_rules_name_the_current_tools_and_markers(self):
+        prompt = build_system_prompt("x", "y")
+        for needle in ("memory_save", "media_search", "media_send", "image_save",
+                       "[Voice message]", "[PDF]", "[Link summary]", "NOT been saved yet",
+                       "MEMORY.md", "file_write"):
+            assert needle in prompt, needle
+
+    def test_default_agents_md_names_no_tools(self, cfg: MemclawConfig):
+        text = cfg.agent_file.read_text()
+        assert "User instructions" in text
+        for tool in ("memory_save", "media_search", "image_save", "file_write"):
+            assert tool not in text
