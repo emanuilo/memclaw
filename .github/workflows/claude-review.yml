@@ -133,13 +133,15 @@ jobs:
             --effort medium
             --setting-sources user
             --max-turns 40
-            --allowedTools "Read,Grep,Glob"
+            --allowedTools "Read(./**),Grep,Glob"
             --disallowedTools "Bash,Write,Edit,NotebookEdit"
 
       - name: Post or update the review comment
         if: steps.auth.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           head="${{ steps.pr.outputs.head }}"
           rules="${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.gather.outputs.rules_ref }}/REVIEW.md"
@@ -156,6 +158,14 @@ jobs:
           else
             echo "::warning::Claude design review failed; see the Review step's log."
           fi
+          # Never post a secret, whatever a PR talked Claude into writing.
+          for secret in "$OAUTH" "$API_KEY" "$GH_TOKEN"; do
+            if [ -n "$secret" ] && grep -qF -- "$secret" "$OUT/review.md" 2>/dev/null; then
+              echo "::warning::The review contained a secret and was not posted."
+              ok=false
+              : > "$OUT/review.md"
+            fi
+          done
           {
             echo "$MARKER"
             echo "$HEADING"
