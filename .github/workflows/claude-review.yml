@@ -117,7 +117,8 @@ jobs:
             Follow REVIEW.md's two-part comment format exactly: plain findings for the
             owner on top, then the collapsed "Details for the agent" block.
 
-            Write only the comment's markdown to .claude-review/review.md. Don't post
+            Write only the comment's markdown to .claude-review/review.md, starting at
+            the verdict (the heading and hidden marker are added for you). Don't post
             anything to GitHub and don't change any other file.
           claude_args: |
             --model claude-opus-5-5
@@ -135,7 +136,9 @@ jobs:
             echo "$MARKER"
             echo "### Claude design review"
             echo
-            cat "$OUT/review.md"
+            # The marker and heading are ours; drop them if Claude copied them
+            # from the previous review.
+            grep -vxF -e "$MARKER" -e "### Claude design review" "$OUT/review.md"
             echo
             echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/REVIEW.md). Updated on every push.</sub>"
           } > "$RUNNER_TEMP/comment.md"
