@@ -1,0 +1,152 @@
+"""PDF text extraction (memclaw.bot.pdf) and the inbound prompt built from it."""
+
+from __future__ import annotations
+
+from io import BytesIO
+
+import pytest
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from memclaw.bot.inbound import Inbound
+from memclaw.bot.pdf import (
+    MAX_PDF_BYTES,
+    PDF_CORRUPT,
+    PDF_ENCRYPTED,
+    PDF_NO_TEXT,
+    PDF_TOO_LARGE,
+    extract_pdf_text,
+    registry_description,
+)
+
+
+def make_text_pdf(text: str) -> bytes:
+    """A minimal one-page PDF whose extractable text is *text*."""
+    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    content = f"BT /F1 12 Tf 50 700 Td ({escaped}) Tj ET".encode()
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    stream = DecodedStreamObject()
+    stream.set_data(content)
+    page[NameObject("/Contents")] = stream
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def make_blank_pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def make_encrypted_pdf(text: str = "secret", password: str = "secret") -> bytes:
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(make_text_pdf(text))))
+    writer.encrypt(password)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_extracts_text():
+    result = extract_pdf_text(make_text_pdf("Policy deductible is 500"))
+    assert result.error is None
+    assert "Policy deductible is 500" in result.text
+    assert result.truncated is False
+
+
+def test_oversized_file():
+    result = extract_pdf_text(b"x" * (MAX_PDF_BYTES + 1))
+    assert result.error == PDF_TOO_LARGE
+    assert result.text == ""
+
+
+def test_empty_bytes():
+    assert extract_pdf_text(b"").error == PDF_CORRUPT
+
+
+def test_corrupt_file():
+    assert extract_pdf_text(b"%PDF-1.4 not a real pdf").error == PDF_CORRUPT
+
+
+def test_encrypted_file():
+    assert extract_pdf_text(make_encrypted_pdf()).error == PDF_ENCRYPTED
+
+
+def test_image_only_or_blank_pdf():
+    assert extract_pdf_text(make_blank_pdf()).error == PDF_NO_TEXT
+
+
+def test_truncates_very_long_text(monkeypatch):
+    monkeypatch.setattr("memclaw.bot.pdf.MAX_PDF_CHARS", 20)
+    result = extract_pdf_text(make_text_pdf("abcdefghijklmnopqrstuvwxyz"))
+    assert result.error is None
+    assert result.truncated is True
+    assert len(result.text) == 20
+
+
+async def _no_links(_text: str) -> list[str]:
+    return []
+
+
+@pytest.mark.asyncio
+async def test_pdf_prompt_marks_not_saved():
+    inbound = Inbound.__new__(Inbound)
+    inbound._link_notes = _no_links
+
+    prompt = await inbound.pdf_prompt(
+        "lease ends in June", filename="lease.pdf", caption="keep this", pdf_id=3,
+    )
+    assert prompt.startswith(
+        "[PDF] lease.pdf\nThe original PDF file is saved (pdf id 3). "
+        "Send it back with media_search and media_send.\nCaption: keep this\nlease ends in June\n"
+    )
+    assert "NOT been saved yet" in prompt
+
+
+@pytest.mark.asyncio
+async def test_pdf_prompt_summarizes_links_in_the_caption_only():
+    seen: list[str] = []
+
+    async def links(text: str) -> list[str]:
+        seen.append(text)
+        return []
+
+    inbound = Inbound.__new__(Inbound)
+    inbound._link_notes = links
+    await inbound.pdf_prompt("see https://in-the-doc.example", filename="a.pdf")
+    await inbound.pdf_prompt("see https://in-the-doc.example", filename="a.pdf", caption="from https://c.example")
+    assert seen == ["from https://c.example"]
+
+
+def test_registry_description_leads_with_name_and_caption():
+    text = registry_description("lease.pdf", "x" * 20_000, "my lease", None)
+    assert text.startswith("PDF: lease.pdf\nCaption: my lease\nxxx")
+    assert registry_description("a.pdf", "", "", PDF_ENCRYPTED).startswith("PDF: a.pdf\n")
+
+
+@pytest.mark.asyncio
+async def test_pdf_prompt_notes_truncation():
+    inbound = Inbound.__new__(Inbound)
+    inbound._link_notes = _no_links
+
+    prompt = await inbound.pdf_prompt("abc", filename="big.pdf", truncated=True)
+    assert prompt.startswith("[PDF] big.pdf (text truncated to fit)\n")
+
+
+def test_pdf_size_error():
+    inbound = Inbound.__new__(Inbound)
+    assert inbound.pdf_size_error(None) is None
+    assert inbound.pdf_size_error(MAX_PDF_BYTES) is None
+    assert inbound.pdf_size_error(MAX_PDF_BYTES + 1) == PDF_TOO_LARGE

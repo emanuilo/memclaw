@@ -21,6 +21,7 @@ import pytest
 
 from memclaw.config import MemclawConfig, OpenAISettings, SlackSettings, TelegramSettings
 from memclaw.reminders import ReminderScheduler
+from tests.bot.test_pdf import make_blank_pdf, make_encrypted_pdf, make_text_pdf
 
 URL = "https://example.com/post"
 PAGE_TEXT = "The page text."
@@ -43,6 +44,8 @@ TRANSCRIPTION_FAILED = (
 )
 PHOTO = b"\x89PNG fake image bytes"
 AUDIO = b"OggS fake audio bytes"
+PDF_BODY = f"lease renewal notes about {URL}"
+PDF_BYTES = make_text_pdf(PDF_BODY)
 SUMMARIZE_MESSAGES = [
     {"role": "system", "content": (
         "Summarize this web content concisely. Focus on main points. Keep it under 50 tokens."
@@ -81,12 +84,35 @@ def install_openai(monkeypatch, fake):
 # ── Fakes shared by every platform ───────────────────────────────────────
 
 
+class FakeMediaIndex:
+    def __init__(self):
+        self.rows: list[dict] = []
+        self.fail = False
+
+    def find_media(self, platform, kind, content_hash):
+        for i, row in enumerate(self.rows, 1):
+            if (row["platform"], row["kind"], row["content_hash"]) == (platform, kind, content_hash):
+                return i
+        return None
+
+    async def store_media(self, platform, media_ref, description, caption=None, pdf=None):
+        kind, filename, content_hash = "pdf", pdf.filename, pdf.content_hash
+        if self.fail:
+            raise RuntimeError("embedding API down")
+        self.rows.append({
+            "platform": platform, "media_ref": media_ref, "description": description,
+            "caption": caption, "kind": kind, "filename": filename, "content_hash": content_hash,
+        })
+        return len(self.rows)
+
+
 class FakeAgent:
     instances: list["FakeAgent"] = []
 
     def __init__(self, config, platform=None, *, scheduler=None, backend=None):
         self.platform = platform
         self.scheduler = scheduler
+        self.index = FakeMediaIndex()
         self.calls: list[dict] = []
         self.fired: list[tuple] = []
         self.resets: list = []
@@ -175,6 +201,7 @@ class FakeTelegramBot:
     def __init__(self):
         self.sent: list[dict] = []
         self.photos: list[dict] = []
+        self.documents: list[dict] = []
         self.files: dict[str, bytes] = {}
 
     async def send_chat_action(self, **kw):
@@ -186,6 +213,9 @@ class FakeTelegramBot:
 
     async def send_photo(self, **kw):
         self.photos.append(kw)
+
+    async def send_document(self, **kw):
+        self.documents.append(kw)
 
     async def get_file(self, file_id):
         data = self.files[file_id]
@@ -216,7 +246,8 @@ class TelegramDriver:
     def agent(self) -> FakeAgent:
         return FakeAgent.instances[-1]
 
-    def _update(self, *, user=1, text=None, caption=None, photo=None, voice=None, reply_to=None):
+    def _update(self, *, user=1, text=None, caption=None, photo=None, voice=None,
+                document=None, reply_to=None):
         async def reply_text(text, **kw):
             if self.markdown_fails and kw.get("parse_mode"):
                 raise ValueError("Can't parse entities")
@@ -224,8 +255,8 @@ class TelegramDriver:
             self.reply_kwargs.append(kw)
 
         message = SimpleNamespace(
-            text=text, caption=caption, photo=photo, voice=voice, chat_id=int(self.chat_id),
-            reply_to_message=reply_to, reply_text=reply_text,
+            text=text, caption=caption, photo=photo, voice=voice, document=document,
+            chat_id=int(self.chat_id), reply_to_message=reply_to, reply_text=reply_text,
         )
         return SimpleNamespace(
             effective_user=SimpleNamespace(id=user),
@@ -247,6 +278,16 @@ class TelegramDriver:
     async def voice(self):
         self.tg.files["VOICE1"] = AUDIO
         await self.bot.handle_voice(self._update(voice=SimpleNamespace(file_id="VOICE1")), self._context())
+
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        self.tg.files["PDF1"] = data
+        doc = SimpleNamespace(
+            file_id="PDF1", file_name="lease.pdf", mime_type="application/pdf",
+            file_size=file_size if file_size is not None else len(data),
+        )
+        await self.bot.handle_document(
+            self._update(document=doc, caption=caption), self._context(),
+        )
 
     async def new(self):
         await self.bot.new_command(self._update(text="/new"), self._context())
@@ -347,6 +388,17 @@ class SlackDriver:
             "files": [{"mimetype": "audio/mp4", "name": "a.m4a", "url_private": "https://f/a"}],
         })
 
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        FakeHttpx.content = data
+        await self._event({
+            "channel": "C1", "user": "U1", "text": f"<@UBOT> {caption}", "ts": "1.0",
+            "files": [{
+                "mimetype": "application/pdf", "name": "lease.pdf",
+                "url_private_download": "https://f/lease.pdf",
+                "size": file_size if file_size is not None else len(data),
+            }],
+        }, kind="app_mention")
+
     async def new(self):
         await self._event({"channel": "C1", "user": "U1", "text": "<@UBOT> /new", "ts": "1.0"})
 
@@ -374,6 +426,8 @@ class FakeNeonizeClient:
         self.sent: list[tuple] = []
         self.replied: list[str] = []
         self.images: list[tuple] = []
+        self.documents: list[tuple] = []
+        self.downloaded: list = []
         self.download: bytes | Exception = PHOTO
 
     def event(self, ev_type):
@@ -389,12 +443,16 @@ class FakeNeonizeClient:
         self.replied.append(text)
 
     async def download_any(self, message):
+        self.downloaded.append(message)
         if isinstance(self.download, Exception):
             raise self.download
         return self.download
 
     async def send_image(self, chat, path, caption=None):
         self.images.append((chat, path, caption))
+
+    async def send_document(self, chat, path, caption=None, filename=None, mimetype=None, **kwargs):
+        self.documents.append((chat, path, caption, filename, mimetype))
 
 
 def _ensure_neonize_importable():
@@ -423,7 +481,21 @@ def _fields(present: bool):
     return lambda: [1] if present else []
 
 
-def _wa_event(*, text="", image=None, audio=None, from_me=True, chat_user="111", group=False):
+def _wa_document(document):
+    return SimpleNamespace(
+        ListFields=_fields(document is not None),
+        mimetype=(document or {}).get("mimetype", ""),
+        fileName=(document or {}).get("fileName", ""),
+        title=(document or {}).get("title", ""),
+        caption=(document or {}).get("caption", ""),
+        fileLength=(document or {}).get("fileLength"),
+    )
+
+
+def _wa_event(*, text="", image=None, audio=None, document=None, captioned_document=None,
+              from_me=True, chat_user="111", group=False):
+    """*captioned_document* arrives the way WhatsApp sends a document with a
+    caption: wrapped in documentWithCaptionMessage."""
     message = SimpleNamespace(
         conversation=text,
         extendedTextMessage=SimpleNamespace(text=""),
@@ -433,6 +505,10 @@ def _wa_event(*, text="", image=None, audio=None, from_me=True, chat_user="111",
         ),
         audioMessage=SimpleNamespace(
             ListFields=_fields(audio is not None), mimetype=(audio or {}).get("mimetype", ""),
+        ),
+        documentMessage=_wa_document(document),
+        documentWithCaptionMessage=SimpleNamespace(
+            message=SimpleNamespace(documentMessage=_wa_document(captioned_document)),
         ),
     )
     chat = SimpleNamespace(User=chat_user, Server="s.whatsapp.net")
@@ -476,6 +552,17 @@ class WhatsAppDriver:
     async def voice(self):
         self.client.download = AUDIO
         await self._message(_wa_event(audio={"mimetype": "audio/ogg; codecs=opus"}))
+
+    async def pdf(self, caption="keep this", *, data=PDF_BYTES, file_size=None):
+        self.client.download = data
+        document = {
+            "mimetype": "application/pdf", "fileName": "lease.pdf", "caption": caption,
+            "fileLength": file_size if file_size is not None else len(data),
+        }
+        if caption:
+            await self._message(_wa_event(captioned_document=document))
+        else:
+            await self._message(_wa_event(document=document))
 
     async def new(self):
         await self._message(_wa_event(text=" /NEW "))
@@ -581,6 +668,115 @@ async def test_voice_note(chat):
         "image_media_type": "image/jpeg", "chat_id": chat.chat_id,
     }]
     assert chat.replies == ["Got it."]
+
+
+async def test_pdf_note(chat):
+    await chat.pdf()
+    [call] = chat.agent.calls
+    [row] = chat.agent.index.rows
+    assert call["image_b64"] is None and call["chat_id"] == chat.chat_id
+    assert "The original PDF file is saved (pdf id 1)." in call["prompt"]
+    assert "media_search and media_send" in call["prompt"]
+    assert PDF_BODY in call["prompt"]
+    assert "NOT been saved yet" in call["prompt"]
+    # The URL is in the PDF's text, not the caption, so it is not summarized.
+    assert "[Link summary]" not in call["prompt"]
+    assert row["kind"] == "pdf" and row["filename"] == "lease.pdf"
+    assert row["description"].startswith("PDF: lease.pdf\nCaption: keep this\n")
+    if chat.name == "telegram":
+        assert row["media_ref"] == "PDF1"
+    else:
+        assert Path(row["media_ref"]).read_bytes() == PDF_BYTES
+        assert Path(row["media_ref"]).suffix == ".pdf"
+    assert chat.replies == ["Got it."]
+
+
+async def test_pdf_caption_links_are_summarized(chat):
+    await chat.pdf(caption=f"from {URL}")
+    [call] = chat.agent.calls
+    assert NOTE.strip() in call["prompt"]
+
+
+def _kept_pdfs(chat) -> list[Path]:
+    media_dir = getattr(chat.bot.config, f"{chat.name}_media_dir", None)
+    return sorted(media_dir.glob("*.pdf")) if media_dir else []
+
+
+async def test_resent_pdf_is_kept_once(chat):
+    await chat.pdf()
+    await chat.pdf(caption="again")
+    assert len(chat.agent.index.rows) == 1
+    assert len(chat.agent.calls) == 2
+    assert "(pdf id 1)" in chat.agent.calls[1]["prompt"]
+    if chat.name != "telegram":
+        assert len(_kept_pdfs(chat)) == 1
+
+
+async def test_pdf_kept_nowhere_when_registration_fails(chat):
+    chat.agent.index.fail = True
+    await chat.pdf()
+    [call] = chat.agent.calls
+    assert "could not be kept" in call["prompt"]
+    assert PDF_BODY in call["prompt"]
+    assert _kept_pdfs(chat) == []
+
+
+async def test_encrypted_pdf_is_kept(chat):
+    from memclaw.bot.pdf import PDF_ENCRYPTED, PDF_KEPT
+    await chat.pdf(data=make_encrypted_pdf())
+    assert chat.agent.calls == []
+    assert chat.replies == [f"{PDF_ENCRYPTED}\n\n{PDF_KEPT}"]
+    [row] = chat.agent.index.rows
+    assert row["kind"] == "pdf"
+    assert "Password-protected" in row["description"]
+
+
+async def test_found_pdf(chat, tmp_path):
+    pdf = tmp_path / "lease.pdf"
+    pdf.write_bytes(b"%PDF")
+    chat.agent.reply = ("Here is the file.", [{
+        "platform": chat.name, "kind": "pdf", "media_ref": str(pdf), "file_id": str(pdf),
+        "filename": "lease.pdf", "caption": "policy", "description": "the lease",
+    }])
+    await chat.text("send the pdf")
+    if chat.name == "telegram":
+        assert chat.tg.documents == [{
+            "chat_id": int(chat.chat_id), "document": str(pdf),
+            "filename": "lease.pdf", "caption": "policy",
+        }]
+        assert chat.replies == ["Here is the file."]
+    elif chat.name == "slack":
+        assert [(u["file"], u["initial_comment"]) for u in chat.app.uploads] == [(str(pdf), "policy")]
+        assert chat.replies == ["Here is the file."]
+    else:
+        assert [item[1:] for item in chat.client.documents] == [
+            (str(pdf), "policy", "lease.pdf", "application/pdf"),
+        ]
+        assert chat.replies == ["Here is the file."]
+
+
+async def test_oversized_pdf_is_rejected(chat):
+    from memclaw.bot.pdf import MAX_PDF_BYTES, PDF_TOO_LARGE
+    await chat.pdf(file_size=MAX_PDF_BYTES + 1)
+    assert chat.agent.calls == []
+    assert chat.agent.index.rows == []
+    assert chat.replies == [PDF_TOO_LARGE]
+
+
+async def test_image_only_pdf_is_kept(chat):
+    from memclaw.bot.pdf import PDF_KEPT, PDF_NO_TEXT
+    await chat.pdf(data=make_blank_pdf())
+    assert chat.agent.calls == []
+    assert chat.replies == [f"{PDF_NO_TEXT}\n\n{PDF_KEPT}"]
+    assert "No extractable text" in chat.agent.index.rows[0]["description"]
+
+
+async def test_corrupt_pdf_is_not_stored(chat):
+    from memclaw.bot.pdf import PDF_CORRUPT
+    await chat.pdf(data=b"not a pdf")
+    assert chat.agent.calls == []
+    assert chat.agent.index.rows == []
+    assert chat.replies == [PDF_CORRUPT]
 
 
 async def test_stranger_is_ignored(chat):
@@ -711,9 +907,12 @@ async def test_slack_download_failure(env):
     FakeHttpx.fail = True
     await chat.photo("x")
     await chat.voice()
+    await chat.pdf()
     assert chat.agent.calls == []
     assert chat.replies == [
-        "Sorry, I couldn't download that image.", "Sorry, I couldn't download that audio file.",
+        "Sorry, I couldn't download that image.",
+        "Sorry, I couldn't download that audio file.",
+        "Sorry, I couldn't download that PDF.",
     ]
     assert FakeHttpx.calls[0] == {"Authorization": "Bearer xoxb-1"}
 
@@ -723,10 +922,45 @@ async def test_whatsapp_download_failure(env):
     chat.client.download = RuntimeError("gone")
     await chat._message(_wa_event(image={"caption": "", "mimetype": "image/jpeg"}))
     await chat._message(_wa_event(audio={"mimetype": "audio/ogg"}))
+    await chat._message(_wa_event(document={
+        "mimetype": "application/pdf", "fileName": "lease.pdf",
+    }))
     assert chat.agent.calls == []
     assert chat.replies == [
-        "Sorry, I couldn't download that image.", "Sorry, I couldn't download that audio message.",
+        "Sorry, I couldn't download that image.",
+        "Sorry, I couldn't download that audio message.",
+        "Sorry, I couldn't download that PDF.",
     ]
+
+
+async def test_whatsapp_captioned_pdf_downloads_the_inner_message(env):
+    chat = WhatsAppDriver(env)
+    await chat.pdf(caption="the lease")
+    await chat.pdf(caption="")
+    [captioned, plain] = chat.client.downloaded
+    assert captioned is not plain
+    assert captioned.documentMessage.caption == "the lease"
+    assert len(chat.agent.calls) == 2
+    assert "Caption: the lease" in chat.agent.calls[0]["prompt"]
+
+
+async def test_telegram_pdf_download_failure(env):
+    from memclaw.bot.pdf import PDF_TOO_LARGE
+    chat = TelegramDriver(env)
+
+    async def too_big(file_id):
+        raise RuntimeError("File is too big")
+
+    async def gone(file_id):
+        raise RuntimeError("Timed out")
+
+    chat.tg.get_file = too_big
+    await chat.pdf(file_size=0)
+    chat.tg.get_file = gone
+    await chat.pdf()
+    assert chat.agent.calls == []
+    assert chat.agent.index.rows == []
+    assert chat.replies == [PDF_TOO_LARGE, "Sorry, I couldn't download that PDF."]
 
 
 async def test_whatsapp_only_self_chat(env):

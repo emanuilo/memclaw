@@ -1,8 +1,9 @@
 """What every chat platform does with a message, apart from the platform I/O.
 
 A platform module receives a message, downloads its media and sends the
-reply. Everything in between is here: voice to text, link summaries, the
-prompt the agent gets, the agent call, and reminder delivery.
+reply. Everything in between is here: voice to text, PDF text extraction,
+link summaries, the prompt the agent gets, the agent call, and reminder
+delivery.
 
 The prompt texts are part of the agent's instructions (AGENTS.md tells it
 that content marked "NOT been saved yet" is for it to save or not), so they
@@ -11,8 +12,11 @@ are written once, here.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Collection
 
@@ -21,9 +25,19 @@ from loguru import logger
 from ..agent import MemclawAgent
 from ..backends.base import ProgressCallback
 from ..config import MemclawConfig
+from ..memory import PdfMeta
 from ..openai_client import OpenAIClient
 from ..reminders import ReminderScheduler
 from .links import LinkProcessor
+from .pdf import (
+    MAX_PDF_BYTES,
+    PDF_KEPT,
+    PDF_TOO_LARGE,
+    PdfText,
+    extract_pdf_text,
+    is_hard_reject,
+    registry_description,
+)
 
 TRANSCRIPTION_FAILED = (
     "I couldn't transcribe that voice message. "
@@ -31,6 +45,19 @@ TRANSCRIPTION_FAILED = (
     "your OpenAI key has access to the whisper-1 model."
 )
 NEW_CONVERSATION = "Started a new conversation."
+
+
+@dataclass(frozen=True)
+class PdfIntake:
+    """What to do with a PDF that was received.
+
+    *reply* is a message for the user and ends the turn (no agent). *prompt*
+    is the agent turn for a PDF whose text was extracted.
+    """
+
+    reply: str | None = None
+    prompt: str | None = None
+
 
 SendText = Callable[[str, str], Awaitable[None]]  # (chat id, text)
 
@@ -92,6 +119,107 @@ class Inbound:
             "\nThis transcription has NOT been saved yet. Save it if the content is worth remembering."
             + "".join(await self._link_notes(transcript))
         )
+
+    def pdf_size_error(self, size: int | None) -> str | None:
+        """User-facing error when *size* (bytes) is known and over the limit."""
+        if size is not None and size > MAX_PDF_BYTES:
+            return PDF_TOO_LARGE
+        return None
+
+    async def accept_pdf(
+        self,
+        data: bytes,
+        *,
+        filename: str,
+        caption: str = "",
+        media_ref: str | None = None,
+        media_dir: Path | None = None,
+    ) -> PdfIntake:
+        """Read a received PDF, keep the file and say what to do next.
+
+        The file is kept by *media_ref* when the platform already holds it
+        (a Telegram file_id), or else written under *media_dir*. A file that
+        was received before (same bytes) keeps its first row and copy.
+        Oversized and corrupt files are not kept.
+        """
+        result = await asyncio.to_thread(extract_pdf_text, data)
+        if is_hard_reject(result.error):
+            return PdfIntake(reply=result.error)
+        pdf_id = await self._keep_pdf(
+            data, result, filename=filename, caption=caption,
+            media_ref=media_ref, media_dir=media_dir,
+        )
+        if result.error:
+            reply = f"{result.error}\n\n{PDF_KEPT}" if pdf_id is not None else result.error
+            return PdfIntake(reply=reply)
+        return PdfIntake(prompt=await self.pdf_prompt(
+            result.text, filename=filename, caption=caption,
+            truncated=result.truncated, pdf_id=pdf_id,
+        ))
+
+    async def _keep_pdf(
+        self, data: bytes, result: PdfText, *, filename: str, caption: str,
+        media_ref: str | None, media_dir: Path | None,
+    ) -> int | None:
+        """The PDF's id in the media registry, or None if it couldn't be
+        kept (logged). Only the file reference and a search description are
+        stored; the extracted text is left for the agent."""
+        index = self.agent.index
+        content_hash = hashlib.sha256(data).hexdigest()
+        existing = index.find_media(self.platform, "pdf", content_hash)
+        if existing is not None:
+            return existing
+        saved: Path | None = None
+        try:
+            if media_ref is None:
+                if media_dir is None:
+                    raise ValueError("accept_pdf needs media_ref or media_dir")
+                saved = save_media(media_dir, data, ".pdf")
+                media_ref = str(saved)
+            return await index.store_media(
+                self.platform, media_ref,
+                registry_description(filename, result.text, caption, result.error),
+                caption or None, PdfMeta(filename, content_hash),
+            )
+        except Exception as exc:
+            logger.exception("PDF registration failed: {exc}", exc=exc)
+            if saved is not None:
+                saved.unlink(missing_ok=True)
+            return None
+
+    async def pdf_prompt(
+        self,
+        text: str,
+        *,
+        filename: str = "document.pdf",
+        caption: str = "",
+        truncated: bool = False,
+        pdf_id: int | None = None,
+    ) -> str:
+        """Extracted PDF text for the agent. The file is already stored;
+        the text is not, so the agent decides whether to save it. Only the
+        caption gets link summaries: links inside the document are its text."""
+        header = f"[PDF] {filename}"
+        if truncated:
+            header += " (text truncated to fit)"
+        parts = [header]
+        if pdf_id is not None:
+            parts.append(
+                f"The original PDF file is saved (pdf id {pdf_id}). "
+                "Send it back with media_search and media_send."
+            )
+        else:
+            parts.append("The original PDF file could not be kept, so it can't be sent back.")
+        if caption:
+            parts.append(f"Caption: {caption}")
+        parts.append(text)
+        parts.append(
+            "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
+        )
+        body = "\n".join(parts)
+        if not caption:
+            return body
+        return body + "".join(await self._link_notes(caption))
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str | None:
         """The voice message's text, or None if Whisper failed (logged; the

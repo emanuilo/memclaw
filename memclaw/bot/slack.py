@@ -22,6 +22,7 @@ from .inbound import TRANSCRIPTION_FAILED, Inbound, is_allowed, save_media
 
 # Image MIME types we handle
 _IMAGE_MIMES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"}
+_PDF_MIMES = {"application/pdf"}
 
 _MIME_TO_EXT = {
     "image/jpeg": ".jpg",
@@ -35,6 +36,7 @@ _MIME_TO_EXT = {
     "audio/x-m4a": ".m4a",
     "audio/wav": ".wav",
     "audio/webm": ".webm",
+    "application/pdf": ".pdf",
 }
 
 
@@ -109,9 +111,10 @@ class SlackBot:
         # Strip bot mention from text (e.g. "<@U123ABC> hello" → "hello")
         text = self._strip_mention(event.get("text", ""))
 
-        # Check if there are image files attached
+        # Check if there are image / audio / PDF files attached
         image_files = [f for f in files if f.get("mimetype", "") in _IMAGE_MIMES]
         audio_files = [f for f in files if f.get("mimetype", "").startswith("audio/")]
+        pdf_files = [f for f in files if f.get("mimetype", "") in _PDF_MIMES]
 
         if not files and text.lower() == "/new":
             await thread.reply(await self.inbound.new_conversation(channel))
@@ -119,6 +122,8 @@ class SlackBot:
             await self._handle_image(thread, text, image_files[0])
         elif audio_files:
             await self._handle_audio(thread, audio_files[0])
+        elif pdf_files:
+            await self._handle_pdf(thread, text, pdf_files[0])
         elif text:
             await self._handle_text(thread, text)
         else:
@@ -178,6 +183,29 @@ class SlackBot:
 
         await self._answer(thread, await self.inbound.voice_prompt(text))
 
+    async def _handle_pdf(self, thread: _Thread, caption: str, file_info: dict):
+        file_name = file_info.get("name", "document.pdf")
+        logger.info("Slack PDF from {u}: {f}", u=mask_user_id(thread.user), f=file_name)
+
+        size = file_info.get("size")
+        if err := self.inbound.pdf_size_error(size if isinstance(size, int) else None):
+            await thread.reply(err)
+            return
+
+        pdf_bytes = await self._download_slack_file(file_info)
+        if pdf_bytes is None:
+            await thread.reply("Sorry, I couldn't download that PDF.")
+            return
+
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=file_name, caption=caption,
+            media_dir=self.config.slack_media_dir,
+        )
+        if intake.reply:
+            await thread.reply(intake.reply)
+            return
+        await self._answer(thread, intake.prompt or "")
+
     async def _answer(self, thread: _Thread, prompt: str, *, image: tuple[bytes, str] | None = None):
         response_text, found_images = await self.inbound.ask(prompt, chat_id=thread.channel, image=image)
         await self._send_response(thread, response_text, found_images)
@@ -203,8 +231,12 @@ class SlackBot:
             logger.exception("Failed to download Slack file: {exc}", exc=exc)
             return None
 
-    async def _upload_and_share_image(self, thread: _Thread, image_path: str, caption: str | None = None):
-        """Upload a local image to Slack and share it in a channel."""
+    async def _upload_and_share_image(
+        self, thread: _Thread, image_path: str, caption: str | None = None,
+        filename: str | None = None,
+    ):
+        """Upload a local image or PDF to Slack and share it in a channel,
+        under *filename* (the name it was received with) when known."""
         path = Path(image_path)
         if not path.exists():
             logger.error("Image file not found for Slack upload: {p}", p=image_path)
@@ -214,7 +246,7 @@ class SlackBot:
             result = await self.app.client.files_upload_v2(
                 channel=thread.channel,
                 file=str(path),
-                filename=path.name,
+                filename=filename or path.name,
                 initial_comment=caption or "",
                 thread_ts=thread.ts if thread.ts else None,
             )
@@ -228,17 +260,18 @@ class SlackBot:
             platform = img.get("platform", "telegram")
             media_ref = img.get("media_ref") or img.get("file_id", "")
             caption = img.get("caption") or None
+            kind = "PDF" if img.get("kind") == "pdf" else "image"
 
             if platform == "slack":
-                await self._upload_and_share_image(thread, media_ref, caption)
+                await self._upload_and_share_image(
+                    thread, media_ref, caption, filename=img.get("filename"),
+                )
             else:
                 # For images from other platforms (e.g. Telegram file_ids),
                 # include a note in the text response
-                desc = img.get("description", "an image")
-                if response_text:
-                    response_text += f"\n\n_(Found image: {desc} -- originally saved via {platform})_"
-                else:
-                    response_text = f"_(Found image: {desc} -- originally saved via {platform})_"
+                desc = img.get("description", f"a {kind.lower()}")
+                note = f"_(Found {kind}: {desc} -- originally saved via {platform})_"
+                response_text = f"{response_text}\n\n{note}" if response_text else note
 
         if response_text:
             await thread.reply(response_text[:4000])

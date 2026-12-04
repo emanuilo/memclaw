@@ -39,6 +39,7 @@ from .commands import (
     unsupported,
 )
 from .inbound import TRANSCRIPTION_FAILED, Inbound, is_allowed
+from .pdf import PDF_TOO_LARGE
 
 
 async def _typing_loop(bot, chat_id: int):
@@ -173,16 +174,24 @@ class TelegramBot:
         response_text: str,
         found_images: list[dict],
     ):
-        """Send agent response: images first, then text."""
+        """Send agent response: images and PDFs first, then text."""
         for img in found_images:
             try:
-                await context.bot.send_photo(
-                    chat_id=message.chat_id,
-                    photo=img["file_id"],
-                    caption=img.get("caption") or None,
-                )
+                if img.get("kind") == "pdf":
+                    await context.bot.send_document(
+                        chat_id=message.chat_id,
+                        document=img["file_id"],
+                        filename=img.get("filename") or "document.pdf",
+                        caption=img.get("caption") or None,
+                    )
+                else:
+                    await context.bot.send_photo(
+                        chat_id=message.chat_id,
+                        photo=img["file_id"],
+                        caption=img.get("caption") or None,
+                    )
             except Exception as e:
-                logger.exception(f"Failed to send image {img.get('file_id')}: {e}")
+                logger.exception(f"Failed to send file {img.get('file_id')}: {e}")
 
         if response_text:
             try:
@@ -246,7 +255,7 @@ class TelegramBot:
 
         await message.reply_text(
             "Hi! I'm your personal memory assistant powered by Memclaw.\n\n"
-            "Just send me anything — text, photos, or voice messages.\n\n"
+            "Just send me anything — text, photos, voice messages, or PDFs.\n\n"
             "I'll automatically decide whether to remember it, search your "
             "memories, or retrieve images. No commands needed, just talk to me.\n\n"
             "/new - start a fresh conversation (your memories are kept)\n"
@@ -372,6 +381,36 @@ class TelegramBot:
 
         await self._send_with_typing(message, context, await self.inbound.voice_prompt(text))
 
+    async def handle_document(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        message = self._message(update)
+        if message is None or message.document is None:
+            return
+
+        doc = message.document
+        filename = doc.file_name or "document.pdf"
+        logger.info(f"PDF from user {_who(update)}: {filename}")
+        if err := self.inbound.pdf_size_error(doc.file_size):
+            await message.reply_text(err)
+            return
+        try:
+            file = await context.bot.get_file(doc.file_id)
+            pdf_bytes = bytes(await file.download_as_bytearray())
+        except Exception as exc:
+            # The Bot API refuses files over 20 MB ("File is too big"),
+            # which is how an unknown file_size ends up here.
+            logger.exception(f"Failed to download PDF {filename}: {exc}")
+            too_big = "too big" in str(exc).lower()
+            await message.reply_text(PDF_TOO_LARGE if too_big else "Sorry, I couldn't download that PDF.")
+            return
+        # Telegram keeps the file; the file_id is how we send it back (like photos).
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=filename, caption=message.caption or "", media_ref=doc.file_id,
+        )
+        if intake.reply:
+            await message.reply_text(intake.reply)
+            return
+        await self._send_with_typing(message, context, intake.prompt or "")
+
     async def aclose(self):
         await self.inbound.aclose()
 
@@ -441,6 +480,7 @@ def build_application(config: MemclawConfig) -> Application:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _route(TelegramBot.handle_text)))
     app.add_handler(MessageHandler(filters.PHOTO, _route(TelegramBot.handle_photo)))
     app.add_handler(MessageHandler(filters.VOICE, _route(TelegramBot.handle_voice)))
+    app.add_handler(MessageHandler(filters.Document.PDF, _route(TelegramBot.handle_document)))
 
     return app
 

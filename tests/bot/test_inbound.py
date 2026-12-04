@@ -10,9 +10,10 @@ from memclaw.bot.inbound import is_allowed
 
 
 def test_pipeline_never_saves_on_its_own():
-    """Voice transcriptions, link summaries and photos are left for the agent
-    to save (spec #7: no double storage): the prompts say they are NOT saved
-    yet (test_parity.py) and nothing here calls the store."""
+    """Voice transcriptions, link summaries, photos and PDF text are left for
+    the agent to save (spec #7: no double storage): the prompts say they are
+    NOT saved yet (test_parity.py) and nothing here calls the store. (A PDF's
+    file reference goes in the media registry, like a photo's media_ref.)"""
     assert "store.save" not in inspect.getsource(inbound)
 
 
@@ -44,6 +45,10 @@ class TestAgentsFile:
     def test_mentions_voice_not_saved(self, tmp_config):
         content = self._read_agents(tmp_config)
         assert "Voice message" in content
+
+    def test_mentions_pdf_not_saved(self, tmp_config):
+        content = self._read_agents(tmp_config)
+        assert "[PDF]" in content
 
     def test_mentions_link_not_saved(self, tmp_config):
         content = self._read_agents(tmp_config)
