@@ -49,5 +49,6 @@ PR is ready and what is wrong with it, without reading the code.
 "Details for the agent", holding the same findings with the same numbers.
 Each one: the files and lines involved, and the concrete steps to fix it.
 
-**On a re-review** after new commits, mark earlier findings that are now
-fixed with ✅ in both parts, one line each, and drop them the time after.
+**Every review stands alone.** Review the PR as it is now. Never refer to
+earlier reviews, earlier commits' problems, or what changed since: the reader
+may not have seen any of them.

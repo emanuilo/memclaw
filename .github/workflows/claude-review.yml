@@ -1,8 +1,9 @@
 name: Claude design review
 
 # One Claude comment per PR, following REVIEW.md. Each push re-reviews the whole
-# PR (against its base) and edits that same comment, so it always describes the
-# PR as it is now. Advisory only: it never fails the PR.
+# PR (against its base) and replaces that same comment with a fresh review of
+# the PR as it is now, never referring to earlier versions. Advisory only:
+# it never fails the PR.
 #
 # Fork PRs get no secrets, so they're skipped; a maintainer can run this
 # workflow by hand (workflow_dispatch) with the PR number.
@@ -81,17 +82,12 @@ jobs:
           sparse-checkout: REVIEW.md
           sparse-checkout-cone-mode: false
 
-      - name: Gather the PR description and the previous review
+      - name: Gather the PR description
         if: steps.auth.outputs.ok == 'true'
         run: |
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
-          # Our earlier comment: written by this workflow and starting with the marker.
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            | jq --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first // {}' \
-            > "$RUNNER_TEMP/previous.json"
-          jq -r '.body // ""' "$RUNNER_TEMP/previous.json" > "$OUT/previous-review.md"
 
       - name: Review
         if: steps.auth.outputs.ok == 'true'
@@ -108,7 +104,6 @@ jobs:
             (commits: `git log origin/${{ steps.pr.outputs.base }}..HEAD`).
 
             - Its title and description are in .claude-review/pr.md.
-            - Your previous review of this PR, if any, is in .claude-review/previous-review.md.
             - Review it the way .claude-review/rules/REVIEW.md describes, and write the
               comment in the format it gives. Review the whole PR, not only the latest commit.
             - Read the surrounding code, not only the diff: most findings are about how
@@ -122,6 +117,7 @@ jobs:
             anything to GitHub and don't change any other file.
           claude_args: |
             --model claude-opus-5-5
+            --effort medium
             --max-turns 40
             --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
 
@@ -136,13 +132,15 @@ jobs:
             echo "$MARKER"
             echo "### Claude design review"
             echo
-            # The marker and heading are ours; drop them if Claude copied them
-            # from the previous review.
+            # The marker and heading are ours; drop them if Claude wrote them too.
             grep -vxF -e "$MARKER" -e "### Claude design review" "$OUT/review.md"
             echo
             echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/REVIEW.md). Updated on every push.</sub>"
           } > "$RUNNER_TEMP/comment.md"
-          id=$(jq -r '.id // empty' "$RUNNER_TEMP/previous.json")
+          # Our earlier comment: written by this workflow and starting with the
+          # marker. It is replaced whole; the new review doesn't build on it.
+          id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            | jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .id // empty')
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
           else
