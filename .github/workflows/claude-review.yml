@@ -82,9 +82,10 @@ jobs:
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
           # One commit for REVIEW.md, used both to review and in the comment's
-          # link. The base branch's copy is the approved one, so a PR can't
-          # loosen its own review. Before the base has it: the PR's copy (the PR
-          # that adds it), else the commit this was dispatched from.
+          # link: the base branch's copy, which is the reviewed one. Branches
+          # older than the rules (e.g. a PR stacked on such a branch) fall back
+          # to the PR's own copy, else the commit this was dispatched from.
+          # This is advisory: a PR can still edit this workflow for its own run.
           base_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
           if git cat-file -e "$base_sha:REVIEW.md" 2>/dev/null; then
             rules_sha=$base_sha
