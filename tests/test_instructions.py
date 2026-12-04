@@ -86,6 +86,7 @@ class TestAgentFileUpgrade:
         assert text == default_agent_file() + "\n- Always answer in Serbian ✓\n"
         assert "image_search" not in text
         assert list(cfg.agent_file.parent.glob("*.tmp")) == []  # swapped in, nothing left over
+        assert len(list((cfg.memory_dir / ".history").glob("AGENTS-*.md"))) == 1
         ensure_agent_file(cfg.agent_file)  # once only
         assert cfg.agent_file.read_text(encoding="utf-8") == text
 
@@ -95,12 +96,38 @@ class TestAgentFileUpgrade:
         MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
         assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file() + "\n- be brief\n"
 
-    def test_edited_file_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
+    def _ship_paragraphs(self, monkeypatch, *paragraphs: str):
+        import hashlib
+        monkeypatch.setattr(
+            "memclaw.defaults._SHIPPED_RULE_PARAGRAPHS",
+            frozenset(hashlib.sha256(p.encode()).hexdigest()[:16] for p in paragraphs),
+        )
+
+    def test_edited_file_loses_only_the_shipped_paragraphs(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
-        edited = self.OLD.replace("Old default", "My own persona") + "\n- be brief\n"
+        self._ship_paragraphs(monkeypatch, "## Capabilities", "- use image_search")
+        edited = (
+            "# My own persona\n\n## Capabilities\n\n- use image_search\n\n"
+            "- use image_search, then answer in rhymes\n\n## User instructions\n\n- be brief\n"
+        )
         cfg.agent_file.write_text(edited, encoding="utf-8")
         ensure_agent_file(cfg.agent_file)
-        assert cfg.agent_file.read_text(encoding="utf-8") == edited
+        assert cfg.agent_file.read_text(encoding="utf-8") == (
+            "# My own persona\n\n- use image_search, then answer in rhymes\n\n"  # reworded: kept
+            "## User instructions\n\n- be brief\n"
+        )
+        [backup] = (cfg.memory_dir / ".history").glob("AGENTS-*.md")
+        assert backup.read_text(encoding="utf-8") == edited
+        assert list(cfg.agent_file.parent.glob("*.tmp")) == []
+
+    def test_file_without_shipped_paragraphs_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        self._ship_paragraphs(monkeypatch, "## Capabilities")
+        own = "# Mine\n\n- be brief\n"
+        cfg.agent_file.write_text(own, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == own
+        assert not (cfg.memory_dir / ".history").exists()
 
     def test_unreadable_file_does_not_stop_startup(self, cfg: MemclawConfig):
         cfg.agent_file.write_bytes(b"# persona \xff\xfe not utf-8\n")
