@@ -4,6 +4,9 @@ name: Claude design review
 # PR (against its base) and edits that same comment, so it always describes the
 # PR as it is now. Advisory only: it never fails the PR.
 #
+# Fork PRs get no secrets, so they're skipped; a maintainer can run this
+# workflow by hand (workflow_dispatch) with the PR number.
+#
 # Auth: set ONE of these repository secrets.
 #   CLAUDE_CODE_OAUTH_TOKEN - your Claude subscription (`claude setup-token`)
 #   ANTHROPIC_API_KEY       - API billing
@@ -26,7 +29,6 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
-  id-token: write
 
 env:
   PR: ${{ github.event.pull_request.number || inputs.pr }}
@@ -53,7 +55,7 @@ jobs:
           if [ -n "$OAUTH" ] || [ -n "$API_KEY" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Claude design review skipped: add a CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY repository secret."
+            echo "::warning::Claude design review skipped: no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret. Fork PRs never get secrets: run this workflow by hand with the PR number."
           fi
 
       - name: Look up the PR
@@ -70,8 +72,8 @@ jobs:
           ref: ${{ steps.pr.outputs.head }}
           fetch-depth: 0
 
-      # REVIEW.md from this workflow's own commit, so PRs opened before it
-      # existed are reviewed by the same rules.
+      # REVIEW.md from the commit this workflow runs at (the PR's merge commit,
+      # or the dispatched branch), so PRs opened before it existed get reviewed too.
       - uses: actions/checkout@v4
         if: steps.auth.outputs.ok == 'true'
         with:
@@ -85,12 +87,16 @@ jobs:
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | first | .body // \"\"" \
-            > "$OUT/previous-review.md"
+          # Our earlier comment: written by this workflow and starting with the marker.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            | jq --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first // {}' \
+            > "$RUNNER_TEMP/previous.json"
+          jq -r '.body // ""' "$RUNNER_TEMP/previous.json" > "$OUT/previous-review.md"
 
       - name: Review
         if: steps.auth.outputs.ok == 'true'
+        # Advisory: a failed review is a warning in the next step, not a red PR.
+        continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -118,17 +124,19 @@ jobs:
       - name: Post or update the review comment
         if: steps.auth.outputs.ok == 'true'
         run: |
-          test -s "$OUT/review.md" || { echo "Claude wrote no review"; exit 1; }
+          if [ ! -s "$OUT/review.md" ]; then
+            echo "::warning::Claude wrote no review; see the Review step's log."
+            exit 0
+          fi
           {
             echo "$MARKER"
             echo "### Claude design review"
             echo
             cat "$OUT/review.md"
             echo
-            echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/main/REVIEW.md). Updated on every push.</sub>"
+            echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/REVIEW.md). Updated on every push.</sub>"
           } > "$RUNNER_TEMP/comment.md"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | first | .id // empty")
+          id=$(jq -r '.id // empty' "$RUNNER_TEMP/previous.json")
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
           else
