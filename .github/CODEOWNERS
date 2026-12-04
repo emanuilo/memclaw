@@ -16,3 +16,6 @@
 /.github/workflows/ci.yml               @emanuilo
 # this file
 /.github/CODEOWNERS                     @emanuilo
+# the Claude design reviewer and the rules it reviews by
+/.github/workflows/claude-review.yml    @emanuilo
+/REVIEW.md                              @emanuilo

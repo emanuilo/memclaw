@@ -1,0 +1,194 @@
+name: Claude design review
+
+# One Claude comment per PR, following REVIEW.md. Each push re-reviews the whole
+# PR (against its base) and replaces that same comment with a fresh review of
+# the PR as it is now, never referring to earlier versions. Advisory only:
+# it never fails the PR.
+#
+# Fork PRs get no secrets, so they're skipped; a maintainer can run this
+# workflow by hand (workflow_dispatch) with the PR number. Claude can only read
+# files (no shell, no writes), so a PR's text can't make it change anything.
+#
+# Auth: set ONE of these repository secrets.
+#   CLAUDE_CODE_OAUTH_TOKEN - your Claude subscription (`claude setup-token`)
+#   ANTHROPIC_API_KEY       - API billing
+# The OAuth token wins when both are set.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to review
+        required: true
+
+# A new push cancels a review still running for the same PR.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr }}
+  MARKER: "<!-- claude-design-review -->"
+  HEADING: "### Claude design review"
+  OUT: .claude-review
+
+jobs:
+  review:
+    # Drafts are skipped until they're marked ready.
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Advisory: nothing in this job, not even a GitHub API error, fails the PR.
+    continue-on-error: true
+    steps:
+      # Without a secret there is nothing to review with: say so and stop,
+      # instead of failing every PR.
+      - name: Check for a Claude secret
+        id: auth
+        env:
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$OAUTH" ] || [ -n "$API_KEY" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Claude design review skipped: no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret. Fork PRs never get secrets: run this workflow by hand with the PR number."
+          fi
+
+      - name: Look up the PR
+        id: pr
+        if: steps.auth.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          echo "base=$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+          echo "head=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.auth.outputs.ok == 'true'
+        with:
+          ref: ${{ steps.pr.outputs.head }}
+          fetch-depth: 0
+          # No token left in .git/config for the reviewer to read.
+          persist-credentials: false
+
+      - name: Gather the PR description
+        id: gather
+        if: steps.auth.outputs.ok == 'true'
+        run: |
+          mkdir -p "$OUT"
+          git fetch -q origin "${{ steps.pr.outputs.base }}"
+          jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
+          # The PR's own project settings (hooks run commands, MCP servers start
+          # programs) must not load. `--setting-sources user` below is the guard;
+          # this delete is a second layer (the action may restore the base's copy).
+          rm -rf .claude .mcp.json
+          # The changes, prepared here so Claude needs no shell at all.
+          git diff "origin/${{ steps.pr.outputs.base }}...HEAD" > "$OUT/changes.diff"
+          git log --format='%h %s%n%n%b' "origin/${{ steps.pr.outputs.base }}..HEAD" > "$OUT/commits.txt"
+          # One commit for REVIEW.md, used both to review and in the comment's
+          # link: the base branch's copy, which is the reviewed one. Branches
+          # older than the rules (e.g. a PR stacked on such a branch) fall back
+          # to the PR's own copy, else the commit this was dispatched from.
+          # This is advisory: a PR can still edit this workflow for its own run.
+          base_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
+          if git cat-file -e "$base_sha:REVIEW.md" 2>/dev/null; then
+            rules_sha=$base_sha
+          elif git cat-file -e HEAD:REVIEW.md 2>/dev/null; then
+            rules_sha=$(git rev-parse HEAD)
+          else
+            rules_sha=$GITHUB_SHA
+          fi
+          mkdir -p "$OUT/rules"
+          git show "$rules_sha:REVIEW.md" > "$OUT/rules/REVIEW.md"
+          echo "rules_ref=$rules_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Review
+        id: review
+        if: steps.auth.outputs.ok == 'true'
+        # Advisory: a failed review is a warning in the next step, not a red PR.
+        continue-on-error: true
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          github_token: ${{ github.token }}
+          prompt: |
+            Review pull request #${{ env.PR }} of ${{ github.repository }}. The PR head
+            is checked out. Its changes against `${{ steps.pr.outputs.base }}` are in
+            .claude-review/changes.diff, and its commits in .claude-review/commits.txt.
+
+            - Its title and description are in .claude-review/pr.md.
+            - Review it, and write the comment, exactly as .claude-review/rules/REVIEW.md
+              says.
+
+            Your final message must be only the comment's markdown, nothing else.
+            You can't write files or post to GitHub; the workflow posts your answer.
+          claude_args: |
+            --model claude-opus-5-5
+            --effort medium
+            --setting-sources user
+            --max-turns 40
+            --allowedTools "Read(./**),Grep,Glob"
+            --disallowedTools "Bash,Write,Edit,NotebookEdit"
+
+      - name: Post or update the review comment
+        if: steps.auth.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          head="${{ steps.pr.outputs.head }}"
+          rules="${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.gather.outputs.rules_ref }}/REVIEW.md"
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # Claude's final answer is the review. It gets no write access, so text
+          # in a PR can't make it change files (e.g. .git/config) in the checkout.
+          exec_file="${{ steps.review.outputs.execution_file }}"
+          if [ -s "$exec_file" ]; then
+            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$OUT/review.md" || true
+          fi
+          ok=false
+          if [ "${{ steps.review.outcome }}" = success ] && [ -s "$OUT/review.md" ]; then
+            ok=true
+          else
+            echo "::warning::Claude design review failed; see the Review step's log."
+          fi
+          # Never post a secret, whatever a PR talked Claude into writing.
+          for secret in "$OAUTH" "$API_KEY" "$GH_TOKEN"; do
+            if [ -n "$secret" ] && grep -qF -- "$secret" "$OUT/review.md" 2>/dev/null; then
+              echo "::warning::The review contained a secret and was not posted."
+              ok=false
+              : > "$OUT/review.md"
+            fi
+          done
+          {
+            echo "$MARKER"
+            echo "$HEADING"
+            echo
+            if [ "$ok" = true ]; then
+              # The marker and heading are ours; drop them if Claude wrote them too.
+              grep -vxF -e "$MARKER" -e "$HEADING" "$OUT/review.md" || true
+              echo
+              echo "<sub>Reviewed at $head against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md]($rules).</sub>"
+            else
+              # Don't leave an older review standing as if it covered this commit.
+              echo "The review of $head failed, so there is no review of the current code. See [the run]($run_url)."
+            fi
+          } > "$RUNNER_TEMP/comment.md"
+          # Our earlier comment: written by this workflow and starting with the
+          # marker. It is replaced whole; the new review doesn't build on it.
+          id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            | jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          fi
