@@ -8,6 +8,12 @@ This review is about design: whether the change is the right one, shaped the
 right way. Lint, tests, types and code shape (`code-shape check`) are CI's job,
 so don't repeat them here.
 
+## How to review
+
+Review the whole PR as it stands, not only its latest commit. Read the code
+around the change, not only the diff: most findings are about how the change
+fits what's already there.
+
 ## The questions
 
 1. **Does the PR make sense?** Is the problem real and stated? Is this the

@@ -82,14 +82,16 @@ jobs:
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
           # One commit for REVIEW.md, used both to review and in the comment's
-          # link: the PR head if it has the file; else the dispatched commit
-          # (so PRs opened before the rules existed can be reviewed); else the base.
-          if git cat-file -e HEAD:REVIEW.md 2>/dev/null; then
+          # link. The base branch's copy is the approved one, so a PR can't
+          # loosen its own review. Before the base has it: the PR's copy (the PR
+          # that adds it), else the commit this was dispatched from.
+          base_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
+          if git cat-file -e "$base_sha:REVIEW.md" 2>/dev/null; then
+            rules_sha=$base_sha
+          elif git cat-file -e HEAD:REVIEW.md 2>/dev/null; then
             rules_sha=$(git rev-parse HEAD)
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rules_sha=$GITHUB_SHA
           else
-            rules_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
+            rules_sha=$GITHUB_SHA
           fi
           mkdir -p "$OUT/rules"
           git show "$rules_sha:REVIEW.md" > "$OUT/rules/REVIEW.md"
@@ -112,9 +114,7 @@ jobs:
 
             - Its title and description are in .claude-review/pr.md.
             - Review it, and write the comment, exactly as .claude-review/rules/REVIEW.md
-              says. Review the whole PR, not only the latest commit.
-            - Read the surrounding code, not only the diff: most findings are about how
-              the change fits what's already there.
+              says.
 
             Write only the comment's markdown to .claude-review/review.md. Don't post
             anything to GitHub and don't change any other file.
