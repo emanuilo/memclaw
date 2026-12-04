@@ -76,6 +76,8 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.head }}
           fetch-depth: 0
+          # No token left in .git/config for the reviewer to read.
+          persist-credentials: false
 
       - name: Gather the PR description
         id: gather
