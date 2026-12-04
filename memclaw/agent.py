@@ -30,7 +30,6 @@ from .instructions import (
     instructions_fingerprint,
     load_agent_instructions,
     load_permanent_memory,
-    upgrade_agent_file,
 )
 from .memory import Consolidator, HybridSearch, MemoryIndex, MemoryStore
 from .reminders import ReminderScheduler
@@ -60,8 +59,6 @@ class MemclawAgent:
         backend: AgentBackend | None = None,
     ):
         self.config = config
-        if upgrade_agent_file(config):
-            logger.info("AGENTS.md: replaced the old default; your own instructions are kept")
         self.store = MemoryStore(config)
         self.index = MemoryIndex(config)
         self.search = HybridSearch(config, self.index)
