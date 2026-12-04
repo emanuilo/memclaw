@@ -84,6 +84,9 @@ jobs:
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
+          # Claude Code would load the PR's own project settings (hooks run
+          # commands, MCP servers start programs). The review must not.
+          rm -rf .claude .mcp.json
           # The changes, prepared here so Claude needs no shell at all.
           git diff "origin/${{ steps.pr.outputs.base }}...HEAD" > "$OUT/changes.diff"
           git log --format='%h %s%n%n%b' "origin/${{ steps.pr.outputs.base }}..HEAD" > "$OUT/commits.txt"
