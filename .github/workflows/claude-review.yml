@@ -1,0 +1,116 @@
+name: Claude design review
+
+# One Claude comment per PR, following REVIEW.md. Each push re-reviews the whole
+# PR (against its base) and edits that same comment, so it always describes the
+# PR as it is now. Advisory only: it never fails the PR.
+#
+# Auth: set ONE of these repository secrets.
+#   CLAUDE_CODE_OAUTH_TOKEN - your Claude subscription (`claude setup-token`)
+#   ANTHROPIC_API_KEY       - API billing
+# The OAuth token wins when both are set.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to review
+        required: true
+
+# A new push cancels a review still running for the same PR.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr }}
+  MARKER: "<!-- claude-design-review -->"
+  OUT: .claude-review
+
+jobs:
+  review:
+    # Drafts are skipped until they're marked ready.
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Look up the PR
+        id: pr
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          echo "base=$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+          echo "head=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head }}
+          fetch-depth: 0
+
+      # REVIEW.md from this workflow's own commit, so PRs opened before it
+      # existed are reviewed by the same rules.
+      - uses: actions/checkout@v4
+        with:
+          path: .claude-review/rules
+          sparse-checkout: REVIEW.md
+          sparse-checkout-cone-mode: false
+
+      - name: Gather the PR description and the previous review
+        run: |
+          mkdir -p "$OUT"
+          git fetch -q origin "${{ steps.pr.outputs.base }}"
+          jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | first | .body // \"\"" \
+            > "$OUT/previous-review.md"
+
+      - name: Review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          github_token: ${{ github.token }}
+          prompt: |
+            Review pull request #${{ env.PR }} of ${{ github.repository }}. The PR head
+            is checked out. Its changes are `git diff origin/${{ steps.pr.outputs.base }}...HEAD`
+            (commits: `git log origin/${{ steps.pr.outputs.base }}..HEAD`).
+
+            - Its title and description are in .claude-review/pr.md.
+            - Your previous review of this PR, if any, is in .claude-review/previous-review.md.
+            - Review it the way .claude-review/rules/REVIEW.md describes, and write the
+              comment in the format it gives. Review the whole PR, not only the latest commit.
+            - Read the surrounding code, not only the diff: most findings are about how
+              the change fits what's already there.
+
+            Write only the comment's markdown to .claude-review/review.md. Don't post
+            anything to GitHub and don't change any other file.
+          claude_args: |
+            --model claude-opus-5-5
+            --max-turns 40
+            --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+
+      - name: Post or update the review comment
+        run: |
+          test -s "$OUT/review.md" || { echo "Claude wrote no review"; exit 1; }
+          {
+            echo "$MARKER"
+            echo "### Claude design review"
+            echo
+            cat "$OUT/review.md"
+            echo
+            echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/main/REVIEW.md). Updated on every push.</sub>"
+          } > "$RUNNER_TEMP/comment.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | first | .id // empty")
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          fi

@@ -128,3 +128,7 @@ Open an issue with:
 ## Questions?
 
 Open a [discussion](https://github.com/emanuilo/memclaw/issues) or reach out in an issue.
+
+## Design Review
+
+Every PR gets one comment from a Claude reviewer (`.github/workflows/claude-review.yml`), updated on each push. It asks the questions in [REVIEW.md](REVIEW.md): does the change make sense, does it fit the existing design, is it a one-time patch, does it think about future changes. Read them before you open a PR. The comment is advice; it never blocks a merge.
