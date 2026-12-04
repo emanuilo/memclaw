@@ -12,7 +12,6 @@ the next message's context block instead (see `memclaw.agent`).
 from __future__ import annotations
 
 import hashlib
-import importlib.resources
 
 from .config import MemclawConfig
 
@@ -40,6 +39,7 @@ don't have, use the tools described here.
 
 - Save anything worth remembering with memory_save, durable facts, preferences and decisions included (e.g. 'My name is X', 'I prefer Y'). Everything goes to today's notes; your permanent memory (MEMORY.md) is distilled from them automatically once a day, so you never write it yourself.
 - When you receive content marked as 'NOT been saved yet', decide whether it's worth saving. You may rephrase or extract key points.
+- When the user gives you a behavioural instruction (e.g. "always respond in Spanish", "be more formal", "never use emojis"), you MUST call update_instructions to save it. Those rules go in AGENTS.md and apply to every future conversation.
 
 ## Pre-processed content
 
@@ -104,11 +104,6 @@ file_read and answer from it, rather than from the summary. memory_search \
 finds anything else.
 
 {permanent_memory}
-
-IMPORTANT: When the user gives you a behavioural instruction (e.g. "always respond \
-in Spanish", "be more formal", "never use emojis"), you MUST call the \
-update_instructions tool to save it. These are rules you should follow in every \
-future conversation.
 """
 
 # Consolidation aims for ~6,000 characters of MEMORY.md;
@@ -116,47 +111,11 @@ future conversation.
 _MEMORY_PROMPT_CHARS = 20000
 
 
-# Every AGENTS.md Memclaw has shipped before its rules moved into the code,
-# as (length in characters, sha256), oldest first. A user's AGENTS.md that
-# starts with one of these, unedited, is slimmed to today's default.
-_SHIPPED_AGENT_FILES: tuple[tuple[int, str], ...] = (
-    (1990, "c2414d7d1b115612c759b47fdd5e12c84654b8bb8e4b75cdf054ecd889161924"),  # 6d45a7e
-    (2660, "acb74d79b5588a73b5d75741ba8ff687ad13c7e9061f46b19277ea010906ab01"),  # d7bb4d2
-    (2600, "6cc43971726ea6fc5d404a0bd9f7ce11f08b3b95a1fabd26d6b3bd266fb2c29e"),  # 2ff9ba2
-    (2811, "777e52c82cbc62fd128913ae17339e95d115672f0fffb3532ce6e30662ed055f"),  # ea4d20b
-    (3287, "b14b19acf6f31c6d16caafeece4a3f4c6c74cd7c85d6536ae2874b16821570d9"),  # 12d6c00
-    (3290, "1146d7d313481668320be331355acc75d3ea2405bf23a622071316fbb7c4c7f8"),  # 6d15b22
-    (3319, "343f0f74debb6cc26d31596e4a775cb77c9cd686508961b4510588eb1acd839a"),  # f77e012
-    (3506, "67834ea55421a8a8533d950c2b78edf43e06046edd0a717ca29524293c5e866f"),  # f16c356
-    (3619, "d6bfd44ee96b36fcb0aa30a376f4e96952e75fe8ab60f52fec91db2c21358eef"),  # 85f0c48
-    (4035, "1470bbb4bae16db3959f8d184ea5184bf5610da6b91e78e25fd31f41b521e5fc"),  # de551b8
-    (4017, "01df7f620a3c79c5eceabbc7317f76873ce84d69b4d6ce95c0a0b0f58860c010"),  # 6608792
-    (4036, "4239d74be37b1e3196d45d50f0a077d16f7f57478697225fb1bb790d89b51822"),  # 7e1065a
-)
-
-
-def upgrade_agent_file(config: MemclawConfig) -> bool:
-    """Replace an unedited, earlier default at the top of AGENTS.md with
-    today's slim default, keeping the instructions appended after it. An
-    edited file is left as it is (the rules in the system prompt still win
-    on tools). True if the file was rewritten."""
-    agent_file = config.agent_file
-    if not agent_file.exists():
-        return False
-    text = agent_file.read_text()
-    for length, digest in _SHIPPED_AGENT_FILES:
-        if hashlib.sha256(text[:length].encode()).hexdigest() == digest:
-            default = importlib.resources.files("memclaw.defaults").joinpath("AGENTS.md")
-            agent_file.write_text(default.read_text(encoding="utf-8") + text[length:])
-            return True
-    return False
-
-
 def load_agent_instructions(config: MemclawConfig) -> str:
     """AGENTS.md, the user's behavioural instructions (or a default)."""
     agent_file = config.agent_file
     if agent_file.exists():
-        return agent_file.read_text().strip()
+        return agent_file.read_text(encoding="utf-8").strip()
     return "You are Memclaw, a personal memory assistant."
 
 

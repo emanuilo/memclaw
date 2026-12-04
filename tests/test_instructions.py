@@ -13,8 +13,8 @@ from memclaw.instructions import (
     instructions_fingerprint,
     load_agent_instructions,
     load_permanent_memory,
-    upgrade_agent_file,
 )
+from memclaw.defaults import default_agent_file, ensure_agent_file
 
 
 @pytest.fixture
@@ -74,37 +74,39 @@ class TestAgentFileUpgrade:
     def _ship(self, monkeypatch, text: str):
         import hashlib
         monkeypatch.setattr(
-            "memclaw.instructions._SHIPPED_AGENT_FILES",
+            "memclaw.defaults._SHIPPED_AGENT_FILES",
             ((len(text), hashlib.sha256(text.encode()).hexdigest()),),
         )
 
-    def _default(self) -> str:
-        import importlib.resources
-        return importlib.resources.files("memclaw.defaults").joinpath("AGENTS.md").read_text()
-
     def test_old_default_is_slimmed_and_user_lines_kept(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
-        cfg.agent_file.write_text(self.OLD + "\n- Always answer in Serbian\n")
-        assert upgrade_agent_file(cfg) is True
-        text = cfg.agent_file.read_text()
-        assert text == self._default() + "\n- Always answer in Serbian\n"
+        cfg.agent_file.write_text(self.OLD + "\n- Always answer in Serbian ✓\n", encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        text = cfg.agent_file.read_text(encoding="utf-8")
+        assert text == default_agent_file() + "\n- Always answer in Serbian ✓\n"
         assert "image_search" not in text
-        assert upgrade_agent_file(cfg) is False  # once only
+        assert list(cfg.agent_file.parent.glob("*.tmp")) == []  # swapped in, nothing left over
+        ensure_agent_file(cfg.agent_file)  # once only
+        assert cfg.agent_file.read_text(encoding="utf-8") == text
+
+    def test_config_runs_the_upgrade(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        cfg.agent_file.write_text(self.OLD + "\n- be brief\n", encoding="utf-8")
+        MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file() + "\n- be brief\n"
 
     def test_edited_file_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
         edited = self.OLD.replace("Old default", "My own persona") + "\n- be brief\n"
-        cfg.agent_file.write_text(edited)
-        assert upgrade_agent_file(cfg) is False
-        assert cfg.agent_file.read_text() == edited
+        cfg.agent_file.write_text(edited, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == edited
 
-    def test_new_install_is_untouched(self, cfg: MemclawConfig):
-        assert cfg.agent_file.read_text() == self._default()
-        assert upgrade_agent_file(cfg) is False
-
-    def test_missing_file(self, cfg: MemclawConfig):
+    def test_new_install_gets_the_default(self, cfg: MemclawConfig):
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
         cfg.agent_file.unlink()
-        assert upgrade_agent_file(cfg) is False
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
 
 
 class TestMemclawRules:
@@ -114,7 +116,7 @@ class TestMemclawRules:
         prompt = build_system_prompt("x", "y")
         for needle in ("memory_save", "media_search", "media_send", "image_save",
                        "[Voice message]", "[PDF]", "[Link summary]", "NOT been saved yet",
-                       "MEMORY.md", "file_write"):
+                       "MEMORY.md", "file_write", "update_instructions"):
             assert needle in prompt, needle
 
     def test_default_agents_md_names_no_tools(self, cfg: MemclawConfig):
