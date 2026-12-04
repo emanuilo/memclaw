@@ -31,13 +31,23 @@ so don't repeat them here.
 
 ## The comment
 
-Short and focused. A reader should know within ten seconds whether the PR is
-ready and what to change.
+Two parts: a short one for the PR's owner, then the details for the agent
+that will make the changes.
+
+**For the owner (on top).** They should know within ten seconds whether the
+PR is ready and what is wrong with it, without reading the code.
 
 - Start with a verdict: **Looks good**, **Minor changes** or **Rethink**.
-- Then at most 5 findings, most important first. Each one: what is wrong,
-  where (file or concept), and what to do instead, in 1–3 sentences.
+- Then at most 5 findings, most important first, numbered. Each one is one
+  or two plain sentences: what is wrong and why it matters, in terms of the
+  product and the design. No file names, function or variable names, code,
+  or line numbers.
 - Only findings that matter to the design. No nitpicks, style, praise, or a
   summary of the diff. If nothing matters, say so in one line.
-- On a re-review after new commits, mark earlier findings that are now fixed
-  (✅) in one line each, and drop them next time.
+
+**For the agent (below, collapsed).** A `<details>` block with the summary
+"Details for the agent", holding the same findings with the same numbers.
+Each one: the files and lines involved, and the concrete steps to fix it.
+
+**On a re-review** after new commits, mark earlier findings that are now
+fixed with ✅ in both parts, one line each, and drop them the time after.

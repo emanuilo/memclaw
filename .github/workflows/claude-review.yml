@@ -114,6 +114,9 @@ jobs:
             - Read the surrounding code, not only the diff: most findings are about how
               the change fits what's already there.
 
+            Follow REVIEW.md's two-part comment format exactly: plain findings for the
+            owner on top, then the collapsed "Details for the agent" block.
+
             Write only the comment's markdown to .claude-review/review.md. Don't post
             anything to GitHub and don't change any other file.
           claude_args: |
