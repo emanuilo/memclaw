@@ -74,15 +74,6 @@ jobs:
           ref: ${{ steps.pr.outputs.head }}
           fetch-depth: 0
 
-      # REVIEW.md from the commit this workflow runs at (the PR's merge commit,
-      # or the dispatched branch), so PRs opened before it existed get reviewed too.
-      - uses: actions/checkout@v4
-        if: steps.auth.outputs.ok == 'true'
-        with:
-          path: .claude-review/rules
-          sparse-checkout: REVIEW.md
-          sparse-checkout-cone-mode: false
-
       - name: Gather the PR description
         id: gather
         if: steps.auth.outputs.ok == 'true'
@@ -90,15 +81,19 @@ jobs:
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
-          # A lasting ref for the comment's link to REVIEW.md: the PR head if it
-          # has the file, else the branch the rules came from.
+          # One commit for REVIEW.md, used both to review and in the comment's
+          # link: the PR head if it has the file; else the dispatched commit
+          # (so PRs opened before the rules existed can be reviewed); else the base.
           if git cat-file -e HEAD:REVIEW.md 2>/dev/null; then
-            echo "rules_ref=${{ steps.pr.outputs.head }}" >> "$GITHUB_OUTPUT"
+            rules_sha=$(git rev-parse HEAD)
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "rules_ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            rules_sha=$GITHUB_SHA
           else
-            echo "rules_ref=${{ steps.pr.outputs.base }}" >> "$GITHUB_OUTPUT"
+            rules_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
           fi
+          mkdir -p "$OUT/rules"
+          git show "$rules_sha:REVIEW.md" > "$OUT/rules/REVIEW.md"
+          echo "rules_ref=$rules_sha" >> "$GITHUB_OUTPUT"
 
       - name: Review
         id: review
