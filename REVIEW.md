@@ -40,20 +40,32 @@ fits what's already there.
 Two parts: a short one for the PR's owner, then the details for the agent
 that will make the changes.
 
-**For the owner (on top).** They should know within ten seconds whether the
-PR is ready and what is wrong with it, without reading the code.
+**For the owner (on top).** The owner must understand it in ten seconds,
+without reading the code.
 
-- Start with a verdict: **Looks good**, **Minor changes** or **Rethink**.
-- Then at most 5 findings, most important first, numbered. Each one is one
-  or two plain sentences: what is wrong and why it matters, in terms of the
-  product and the design. No file names, function or variable names, code,
-  or line numbers.
-- Only findings that matter to the design. No nitpicks, style, praise, or a
-  summary of the diff. If nothing matters, say so in one line.
+- Line 1: the verdict, **Looks good**, **Minor changes** or **Rethink**.
+- Line 2: one sentence that says what the PR does.
+- Then at most 3 findings, most important first, numbered. Start each one
+  with **Must fix:** or **Nice to have:**. First say what goes wrong for the
+  owner or for users. Then say the fix in a few words.
+- No code words: no file, function, variable or table names, and no
+  developer terms such as "module", "lifecycle", "config setup",
+  "abstraction" or "migration". Say what happens instead.
+- Write in ASD-STE100 Simplified Technical English: at most 20 words in a
+  sentence, active voice, one idea in a sentence, common words, and one
+  meaning for each word.
+- Only findings that matter. No nitpicks, style, praise or a list of the
+  changes. If nothing matters, say so in one sentence.
+
+Example:
+
+> **Must fix:** If the automatic cleanup of the instructions file goes wrong,
+> the user's own instructions are lost. Keep a backup copy first.
 
 **For the agent (below, collapsed).** A `<details>` block with the summary
 "Details for the agent", holding the same findings with the same numbers.
 Each one: the files and lines involved, and the concrete steps to fix it.
+This part is technical; the plain-language rules above don't apply to it.
 
 **Every review stands alone.** Review the PR as it is now. Never refer to
 earlier reviews, earlier commits' problems, or what changed since: the reader
