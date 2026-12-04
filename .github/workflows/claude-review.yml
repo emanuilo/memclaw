@@ -42,14 +42,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Without a secret there is nothing to review with: say so and stop,
+      # instead of failing every PR.
+      - name: Check for a Claude secret
+        id: auth
+        env:
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$OAUTH" ] || [ -n "$API_KEY" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Claude design review skipped: add a CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY repository secret."
+          fi
+
       - name: Look up the PR
         id: pr
+        if: steps.auth.outputs.ok == 'true'
         run: |
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pr.json"
           echo "base=$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
           echo "head=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
+        if: steps.auth.outputs.ok == 'true'
         with:
           ref: ${{ steps.pr.outputs.head }}
           fetch-depth: 0
@@ -57,12 +73,14 @@ jobs:
       # REVIEW.md from this workflow's own commit, so PRs opened before it
       # existed are reviewed by the same rules.
       - uses: actions/checkout@v4
+        if: steps.auth.outputs.ok == 'true'
         with:
           path: .claude-review/rules
           sparse-checkout: REVIEW.md
           sparse-checkout-cone-mode: false
 
       - name: Gather the PR description and the previous review
+        if: steps.auth.outputs.ok == 'true'
         run: |
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
@@ -72,6 +90,7 @@ jobs:
             > "$OUT/previous-review.md"
 
       - name: Review
+        if: steps.auth.outputs.ok == 'true'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -97,6 +116,7 @@ jobs:
             --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
 
       - name: Post or update the review comment
+        if: steps.auth.outputs.ok == 'true'
         run: |
           test -s "$OUT/review.md" || { echo "Claude wrote no review"; exit 1; }
           {
