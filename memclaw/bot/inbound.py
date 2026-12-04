@@ -5,9 +5,9 @@ reply. Everything in between is here: voice to text, PDF text extraction,
 link summaries, the prompt the agent gets, the agent call, and reminder
 delivery.
 
-The prompt texts are part of the agent's instructions (AGENTS.md tells it
-that content marked "NOT been saved yet" is for it to save or not), so they
-are written once, here.
+The prompt texts are part of the agent's instructions (Memclaw's rules in
+`memclaw.instructions` tell it that content marked "NOT been saved yet" is
+for it to save or not), so they are written once, here.
 """
 
 from __future__ import annotations

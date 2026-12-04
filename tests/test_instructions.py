@@ -14,6 +14,7 @@ from memclaw.instructions import (
     load_agent_instructions,
     load_permanent_memory,
 )
+from memclaw.defaults import default_agent_file, ensure_agent_file
 
 
 @pytest.fixture
@@ -54,7 +55,8 @@ class TestAgentInstructions:
 class TestSystemPrompt:
     def test_holds_instructions_then_memory(self):
         prompt = build_system_prompt("You are Test.", "- likes tea")
-        assert prompt.startswith("You are Test.\n\n=== REPLY FORMATTING ===")
+        assert prompt.startswith("You are Test.\n\n=== MEMCLAW RULES ===")
+        assert prompt.index("=== MEMCLAW RULES ===") < prompt.index("=== REPLY FORMATTING ===")
         assert prompt.index("=== PERMANENT MEMORY (MEMORY.md) ===") < prompt.index("- likes tea")
 
     def test_explains_references(self):
@@ -64,3 +66,94 @@ class TestSystemPrompt:
         assert instructions_fingerprint("claude") == instructions_fingerprint("claude")
         assert instructions_fingerprint("claude") != instructions_fingerprint("cursor")
         assert len(instructions_fingerprint("claude")) == 16
+
+
+class TestAgentFileUpgrade:
+    OLD = "# Old default\n\n## Capabilities\n- use image_search\n\n## User instructions\n"
+
+    def _ship(self, monkeypatch, text: str):
+        import hashlib
+        monkeypatch.setattr(
+            "memclaw.defaults._SHIPPED_AGENT_FILES",
+            ((len(text), hashlib.sha256(text.encode()).hexdigest()),),
+        )
+
+    def test_old_default_is_slimmed_and_user_lines_kept(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        cfg.agent_file.write_text(self.OLD + "\n- Always answer in Serbian ✓\n", encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        text = cfg.agent_file.read_text(encoding="utf-8")
+        assert text == default_agent_file() + "\n- Always answer in Serbian ✓\n"
+        assert "image_search" not in text
+        assert list(cfg.agent_file.parent.glob("*.tmp")) == []  # swapped in, nothing left over
+        assert len(list((cfg.memory_dir / ".history").glob("AGENTS-*.md"))) == 1
+        ensure_agent_file(cfg.agent_file)  # once only
+        assert cfg.agent_file.read_text(encoding="utf-8") == text
+
+    def test_config_runs_the_upgrade(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        cfg.agent_file.write_text(self.OLD + "\n- be brief\n", encoding="utf-8")
+        MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file() + "\n- be brief\n"
+
+    def _ship_paragraphs(self, monkeypatch, *paragraphs: str):
+        import hashlib
+        monkeypatch.setattr(
+            "memclaw.defaults._SHIPPED_RULE_PARAGRAPHS",
+            frozenset(hashlib.sha256(p.encode()).hexdigest()[:16] for p in paragraphs),
+        )
+
+    def test_edited_file_loses_only_the_shipped_paragraphs(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        self._ship_paragraphs(monkeypatch, "## Capabilities", "- use image_search")
+        edited = (
+            "# My own persona\n\n## Capabilities\n\n- use image_search\n\n"
+            "- use image_search, then answer in rhymes\n\n## User instructions\n\n- be brief\n"
+        )
+        cfg.agent_file.write_text(edited, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == (
+            "# My own persona\n\n- use image_search, then answer in rhymes\n\n"  # reworded: kept
+            "## User instructions\n\n- be brief\n"
+        )
+        [backup] = (cfg.memory_dir / ".history").glob("AGENTS-*.md")
+        assert backup.read_text(encoding="utf-8") == edited
+        assert list(cfg.agent_file.parent.glob("*.tmp")) == []
+
+    def test_file_without_shipped_paragraphs_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        self._ship_paragraphs(monkeypatch, "## Capabilities")
+        own = "# Mine\n\n- be brief\n"
+        cfg.agent_file.write_text(own, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == own
+        assert not (cfg.memory_dir / ".history").exists()
+
+    def test_unreadable_file_does_not_stop_startup(self, cfg: MemclawConfig):
+        cfg.agent_file.write_bytes(b"# persona \xff\xfe not utf-8\n")
+        ensure_agent_file(cfg.agent_file)  # no exception
+        MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
+        assert cfg.agent_file.read_bytes() == b"# persona \xff\xfe not utf-8\n"
+
+    def test_new_install_gets_the_default(self, cfg: MemclawConfig):
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
+        cfg.agent_file.unlink()
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
+
+
+class TestMemclawRules:
+    """The tool rules live in the system prompt, not in the user's AGENTS.md."""
+
+    def test_rules_name_the_current_tools_and_markers(self):
+        prompt = build_system_prompt("x", "y")
+        for needle in ("memory_save", "media_search", "media_send", "image_save",
+                       "[Voice message]", "[PDF]", "[Link summary]", "NOT been saved yet",
+                       "MEMORY.md", "file_write", "update_instructions"):
+            assert needle in prompt, needle
+
+    def test_default_agents_md_names_no_tools(self, cfg: MemclawConfig):
+        text = cfg.agent_file.read_text()
+        assert "User instructions" in text
+        for tool in ("memory_save", "media_search", "image_save", "file_write"):
+            assert tool not in text

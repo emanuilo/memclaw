@@ -217,7 +217,7 @@ class TestSystemPromptAndContext:
         assert first == second
         assert "Be terse." in first
         assert "- Name: Test" in first
-        assert "Current local time" not in first
+        assert "Current local time:" not in first  # the time goes in the context block
         agent.close()
 
     @pytest.mark.asyncio
