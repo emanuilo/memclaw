@@ -34,6 +34,7 @@ permissions:
 env:
   PR: ${{ github.event.pull_request.number || inputs.pr }}
   MARKER: "<!-- claude-design-review -->"
+  HEADING: "### Claude design review"
   OUT: .claude-review
 
 jobs:
@@ -83,13 +84,24 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Gather the PR description
+        id: gather
         if: steps.auth.outputs.ok == 'true'
         run: |
           mkdir -p "$OUT"
           git fetch -q origin "${{ steps.pr.outputs.base }}"
           jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr.json" > "$OUT/pr.md"
+          # A lasting ref for the comment's link to REVIEW.md: the PR head if it
+          # has the file, else the branch the rules came from.
+          if git cat-file -e HEAD:REVIEW.md 2>/dev/null; then
+            echo "rules_ref=${{ steps.pr.outputs.head }}" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "rules_ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "rules_ref=${{ steps.pr.outputs.base }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Review
+        id: review
         if: steps.auth.outputs.ok == 'true'
         # Advisory: a failed review is a warning in the next step, not a red PR.
         continue-on-error: true
@@ -104,16 +116,12 @@ jobs:
             (commits: `git log origin/${{ steps.pr.outputs.base }}..HEAD`).
 
             - Its title and description are in .claude-review/pr.md.
-            - Review it the way .claude-review/rules/REVIEW.md describes, and write the
-              comment in the format it gives. Review the whole PR, not only the latest commit.
+            - Review it, and write the comment, exactly as .claude-review/rules/REVIEW.md
+              says. Review the whole PR, not only the latest commit.
             - Read the surrounding code, not only the diff: most findings are about how
               the change fits what's already there.
 
-            Follow REVIEW.md's two-part comment format exactly: plain findings for the
-            owner on top, then the collapsed "Details for the agent" block.
-
-            Write only the comment's markdown to .claude-review/review.md, starting at
-            the verdict (the heading and hidden marker are added for you). Don't post
+            Write only the comment's markdown to .claude-review/review.md. Don't post
             anything to GitHub and don't change any other file.
           claude_args: |
             --model claude-opus-5-5
@@ -124,18 +132,28 @@ jobs:
       - name: Post or update the review comment
         if: steps.auth.outputs.ok == 'true'
         run: |
-          if [ ! -s "$OUT/review.md" ]; then
-            echo "::warning::Claude wrote no review; see the Review step's log."
-            exit 0
+          head="${{ steps.pr.outputs.head }}"
+          rules="${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.gather.outputs.rules_ref }}/REVIEW.md"
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ok=false
+          if [ "${{ steps.review.outcome }}" = success ] && [ -s "$OUT/review.md" ]; then
+            ok=true
+          else
+            echo "::warning::Claude design review failed; see the Review step's log."
           fi
           {
             echo "$MARKER"
-            echo "### Claude design review"
+            echo "$HEADING"
             echo
-            # The marker and heading are ours; drop them if Claude wrote them too.
-            grep -vxF -e "$MARKER" -e "### Claude design review" "$OUT/review.md"
-            echo
-            echo "<sub>Reviewed at ${{ steps.pr.outputs.head }} against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/REVIEW.md). Updated on every push.</sub>"
+            if [ "$ok" = true ]; then
+              # The marker and heading are ours; drop them if Claude wrote them too.
+              grep -vxF -e "$MARKER" -e "$HEADING" "$OUT/review.md" || true
+              echo
+              echo "<sub>Reviewed at $head against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md]($rules).</sub>"
+            else
+              # Don't leave an older review standing as if it covered this commit.
+              echo "The review of $head failed, so there is no review of the current code. See [the run]($run_url)."
+            fi
           } > "$RUNNER_TEMP/comment.md"
           # Our earlier comment: written by this workflow and starting with the
           # marker. It is replaced whole; the new review doesn't build on it.
