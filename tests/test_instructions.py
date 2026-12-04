@@ -102,6 +102,12 @@ class TestAgentFileUpgrade:
         ensure_agent_file(cfg.agent_file)
         assert cfg.agent_file.read_text(encoding="utf-8") == edited
 
+    def test_unreadable_file_does_not_stop_startup(self, cfg: MemclawConfig):
+        cfg.agent_file.write_bytes(b"# persona \xff\xfe not utf-8\n")
+        ensure_agent_file(cfg.agent_file)  # no exception
+        MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
+        assert cfg.agent_file.read_bytes() == b"# persona \xff\xfe not utf-8\n"
+
     def test_new_install_gets_the_default(self, cfg: MemclawConfig):
         assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
         cfg.agent_file.unlink()
