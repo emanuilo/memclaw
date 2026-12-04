@@ -45,7 +45,12 @@ def ensure_agent_file(path: Path) -> None:
     if not path.exists():
         path.write_text(default_agent_file(), encoding="utf-8")
         return
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        # Startup must not fail on it; the chat turn reports it if it matters.
+        logger.warning("AGENTS.md could not be read, so it was not updated: {exc}", exc=exc)
+        return
     for length, digest in _SHIPPED_AGENT_FILES:
         if hashlib.sha256(text[:length].encode()).hexdigest() == digest:
             # Write beside it, then swap: the appended instructions exist
