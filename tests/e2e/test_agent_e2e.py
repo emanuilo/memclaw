@@ -228,10 +228,12 @@ async def test_asking_for_the_passport_sends_only_the_passport(agent_vault):
     wording older installs have (image_search, "sent automatically"), whose
     tools no longer exist: the tools alone must get the agent to call
     media_search and media_send."""
-    agents = agent_vault.agent_file.read_text().replace(
-        "use media_search (it searches both), then media_send with only the ids "
-        "of the files that are what they asked for.",
-        "use image_search. The image will be sent automatically.",
+    # The rules are in the code now and today's AGENTS.md has none, so add
+    # the old wording back. The vault is already upgraded, so it stays.
+    agents = agent_vault.agent_file.read_text() + (
+        "\n## Capabilities\n\n"
+        "4. **Image retrieval**: When the user asks to find an image — use "
+        "image_search. The image will be sent automatically.\n"
     )
     assert "sent automatically" in agents
     agent_vault.agent_file.write_text(agents)

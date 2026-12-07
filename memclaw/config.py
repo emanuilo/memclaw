@@ -29,7 +29,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from .defaults import ensure_agent_file
+from .agent_file import ensure_agent_file
 
 ENV_FILE = Path.home() / ".memclaw" / ".env"
 

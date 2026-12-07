@@ -14,9 +14,11 @@ from memclaw.instructions import (
     load_agent_instructions,
     load_permanent_memory,
 )
-from memclaw.defaults import default_agent_file, ensure_agent_file
+from memclaw.agent_file import ensure_agent_file
+from memclaw.defaults import default_agent_file
 
 DATA = Path(__file__).parent / "fixtures"
+MARKER = ".agents-rules-moved"
 
 
 @pytest.fixture
@@ -73,10 +75,16 @@ class TestSystemPrompt:
 class TestAgentFileUpgrade:
     OLD = "# Old default\n\n## Capabilities\n- use image_search\n\n## User instructions\n"
 
+    @pytest.fixture(autouse=True)
+    def _from_before_the_upgrade(self, cfg: MemclawConfig):
+        """*cfg* is a new install; these tests start from an older one,
+        which the upgrade hasn't run on yet."""
+        (cfg.memory_dir / MARKER).unlink()
+
     def _ship(self, monkeypatch, text: str):
         import hashlib
         monkeypatch.setattr(
-            "memclaw.defaults._SHIPPED_AGENT_FILES",
+            "memclaw.agent_file._SHIPPED_AGENT_FILES",
             ((len(text), hashlib.sha256(text.encode()).hexdigest()),),
         )
 
@@ -101,7 +109,7 @@ class TestAgentFileUpgrade:
     def _ship_paragraphs(self, monkeypatch, *paragraphs: str):
         import hashlib
         monkeypatch.setattr(
-            "memclaw.defaults._SHIPPED_RULE_PARAGRAPHS",
+            "memclaw.agent_file._SHIPPED_RULE_PARAGRAPHS",
             frozenset(hashlib.sha256(p.encode()).hexdigest()[:16] for p in paragraphs),
         )
 
@@ -145,6 +153,7 @@ class TestAgentFileUpgrade:
         ensure_agent_file(cfg.agent_file)  # no exception
         MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
         assert cfg.agent_file.read_bytes() == b"# persona \xff\xfe not utf-8\n"
+        assert not (cfg.memory_dir / MARKER).exists()  # tried again next start
 
     def test_failed_write_keeps_the_file(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
@@ -153,10 +162,30 @@ class TestAgentFileUpgrade:
         def disk_full(*_args):
             raise OSError(28, "No space left on device")
 
-        monkeypatch.setattr("memclaw.defaults.os.replace", disk_full)
+        monkeypatch.setattr("memclaw.agent_file.os.replace", disk_full)
         ensure_agent_file(cfg.agent_file)  # no exception
         assert cfg.agent_file.read_text(encoding="utf-8") == self.OLD + "- be brief\n"
         assert [p.name for p in cfg.agent_file.parent.iterdir() if p.suffix == ".tmp"] == []
+        assert not (cfg.memory_dir / MARKER).exists()  # tried again next start
+
+    def test_runs_once_so_restored_rules_stay(self, cfg: MemclawConfig):
+        old = (DATA / "AGENTS-2025-10.md").read_text(encoding="utf-8")
+        cfg.agent_file.write_text(old.replace("You are Memclaw", "You are Mimi"), encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert "## Filesystem boundary" not in cfg.agent_file.read_text(encoding="utf-8")
+        # The user puts an old section back from .history/, on purpose.
+        boundary = old[old.index("## Filesystem boundary"):old.index("## Response guidelines")]
+        restored = cfg.agent_file.read_text(encoding="utf-8") + "\n" + boundary
+        cfg.agent_file.write_text(restored, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
+        assert cfg.agent_file.read_text(encoding="utf-8") == restored
+        assert len(list((cfg.memory_dir / ".history").glob("AGENTS-*.md"))) == 1
+
+    def test_clean_file_is_marked_without_a_copy(self, cfg: MemclawConfig):
+        ensure_agent_file(cfg.agent_file)
+        assert (cfg.memory_dir / MARKER).exists()
+        assert not (cfg.memory_dir / ".history").exists()
 
     def test_real_old_install(self, cfg: MemclawConfig):
         """An AGENTS.md from an install of October 2025, with one instruction
@@ -181,11 +210,15 @@ class TestAgentFileUpgrade:
             "- Always respond with emojis.\n"
         )
 
-    def test_new_install_gets_the_default(self, cfg: MemclawConfig):
-        assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
+    def test_new_install_gets_the_default_and_is_never_upgraded(self, cfg: MemclawConfig):
         cfg.agent_file.unlink()
         ensure_agent_file(cfg.agent_file)
         assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
+        assert (cfg.memory_dir / MARKER).exists()
+        old = (DATA / "AGENTS-2025-10.md").read_text(encoding="utf-8")
+        cfg.agent_file.write_text(old, encoding="utf-8")  # pasted in by the user
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == old
 
 
 class TestMemclawRules:
