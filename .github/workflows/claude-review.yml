@@ -62,6 +62,10 @@ jobs:
     outputs:
       # The finished comment, base64 (empty if there is nothing to post).
       comment: ${{ steps.assemble.outputs.comment }}
+      # Set when the previous comment could not be read: the post job then
+      # keeps that comment and puts this notice (base64) on top of it.
+      lookup_failed: ${{ steps.earlier.outputs.lookup_failed }}
+      banner: ${{ steps.assemble.outputs.banner }}
     steps:
       # Without a secret there is nothing to review with: say so and stop,
       # instead of failing every PR.
@@ -174,16 +178,24 @@ jobs:
           fi
 
       # Only now, with pass 1 done, is the previous comment fetched. It is our
-      # own: written by this workflow and starting with the marker.
+      # own: written by this workflow and starting with the marker. If it
+      # can't be read, that is not "no earlier comment": fail closed.
       - name: Find the earlier findings
         id: earlier
         if: steps.auth.outputs.ok == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            | jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .body // empty' \
-            > "$RUNNER_TEMP/previous.md"
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" > "$RUNNER_TEMP/comments.json" \
+            && jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .body // empty' \
+              "$RUNNER_TEMP/comments.json" > "$RUNNER_TEMP/previous.md"; then
+            echo "lookup_failed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not read the previous review comment, so its findings are not re-checked. The comment is kept and flagged."
+            echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
+            : > "$RUNNER_TEMP/previous.md"
+          fi
           count=$(python3 .github/scripts/review_comment.py prepare "$RUNNER_TEMP/previous.md" "$RUNNER_TEMP/earlier")
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "Earlier findings to check: $count"
@@ -295,13 +307,18 @@ jobs:
           failed="The review of $head failed, so there is no review of the current code. See [the run]($run_url)."
           review_arg=""
           [ -s "$RUNNER_TEMP/review.md" ] && review_arg="$RUNNER_TEMP/review.md"
+          lookup_arg=()
+          if [ "${{ steps.earlier.outputs.lookup_failed }}" != false ]; then
+            lookup_arg=(--lookup-failed)
+            echo "banner=$(python3 .github/scripts/review_comment.py banner --head "$head" --run-url "$run_url" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          fi
           python3 .github/scripts/review_comment.py assemble \
             --earlier "$RUNNER_TEMP/earlier/earlier.json" \
             --review "$review_arg" \
             --followup "$RUNNER_TEMP/followup.txt" \
             --marker "$MARKER" --heading "$HEADING" \
             --footer "<sub>Reviewed at $head against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md]($rules).</sub>" \
-            --failed "$failed" > "$RUNNER_TEMP/comment.md"
+            --failed "$failed" "${lookup_arg[@]}" > "$RUNNER_TEMP/comment.md"
           # Last guard, over everything carried from the previous comment too.
           if has_secret "$RUNNER_TEMP/comment.md"; then
             echo "::warning::The comment contained a secret and was not posted."
@@ -321,16 +338,41 @@ jobs:
       pull-requests: write
     steps:
       - name: Post or update the review comment
+        # pipefail: if the lookup below fails, post nothing (the old comment stays).
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ needs.review.outputs.comment }}
+          LOOKUP_FAILED: ${{ needs.review.outputs.lookup_failed }}
+          BANNER: ${{ needs.review.outputs.banner }}
         run: |
           echo "$COMMENT" | base64 -d > "$RUNNER_TEMP/comment.md"
           # Our earlier comment: written by this workflow and starting with the
           # marker. It is replaced whole; still-open findings were carried into
           # the new body by the review job.
-          id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            | jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .id // empty')
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            | jq --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first // {}' \
+            > "$RUNNER_TEMP/previous.json"
+          id=$(jq -r '.id // empty' "$RUNNER_TEMP/previous.json")
+          if [ "$LOOKUP_FAILED" != false ] && [ -n "$id" ]; then
+            # The review couldn't read this comment, so the new body lacks its
+            # findings. Keep the comment and put the notice on top instead
+            # (replacing an older notice, between its first and last lines).
+            echo "::warning::The review could not read the previous comment; it is kept and flagged instead of replaced."
+            echo "$BANNER" | base64 -d > "$RUNNER_TEMP/banner.md"
+            start=$(head -n 1 "$RUNNER_TEMP/banner.md")
+            end=$(tail -n 1 "$RUNNER_TEMP/banner.md")
+            jq -r '.body | sub("\\s+$"; "")' "$RUNNER_TEMP/previous.json" > "$RUNNER_TEMP/old.md"
+            {
+              head -n 2 "$RUNNER_TEMP/old.md"
+              echo
+              cat "$RUNNER_TEMP/banner.md"
+              echo
+              tail -n +3 "$RUNNER_TEMP/old.md" \
+                | awk -v s="$start" -v e="$end" '$0 == s {skip = 1} !skip {print} $0 == e {skip = 0}' \
+                | sed '/./,$!d'
+            } > "$RUNNER_TEMP/comment.md"
+          fi
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
           else

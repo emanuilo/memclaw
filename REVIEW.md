@@ -170,3 +170,7 @@ E4 | Withdrawn | - | <reason>
   is carried forward as if still open.
 - The follow-up pass is skipped when the previous comment has no findings, or
   when there is no previous comment.
+- If the previous comment can't be read, that is not "no previous comment".
+  The verdict is **Don't merge**, and Earlier findings says the findings were
+  not checked again. If that comment exists, it is kept with its findings,
+  and a **Don't merge** notice is put on top of it instead of the new review.

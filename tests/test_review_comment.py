@@ -101,7 +101,8 @@ def _prepare(rc, tmp_path: Path, previous: str) -> tuple[Path, list[dict]]:
     return path, json.loads(path.read_text())
 
 
-def _assemble(rc, tmp_path: Path, earlier: Path, review: str | None, followup: str | None) -> str:
+def _assemble(rc, tmp_path: Path, earlier: Path, review: str | None, followup: str | None,
+              *, lookup_failed: bool = False) -> str:
     def write(name: str, text: str | None) -> str:
         if text is None:
             return ""
@@ -116,6 +117,7 @@ def _assemble(rc, tmp_path: Path, earlier: Path, review: str | None, followup: s
         heading=HEADING,
         footer="<sub>footer</sub>",
         failed="The review failed.",
+        lookup_failed=lookup_failed,
     ))
 
 
@@ -310,3 +312,45 @@ def test_unsure_or_invalid_withdrawal_keeps_the_must_fix_open(rc, tmp_path, earl
     assert "- **E1 · Not re-checked** ·" in out
     assert "E1. **No backup**" in out
     assert "**Don't merge**: An earlier Must fix was not checked again" in out
+
+
+# ────────────────────────────────────────────────────────────────────
+# The previous comment could not be read: fail closed
+# ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def no_earlier(rc, tmp_path: Path) -> Path:
+    path, _ = _prepare(rc, tmp_path, "")  # what a failed lookup leaves
+    return path
+
+
+def test_failed_lookup_forces_dont_merge_and_says_so(rc, tmp_path, no_earlier):
+    out = _assemble(rc, tmp_path, no_earlier, _review(), None, lookup_failed=True)
+    assert "**Don't merge**: The earlier findings could not be checked again (see Earlier findings)." in out
+    assert "**Merge**" not in out
+    assert "#### Earlier findings\n\n" + rc.LOOKUP_FAILED_LINE in out
+
+
+def test_failed_lookup_keeps_the_reviews_own_dont_merge(rc, tmp_path, no_earlier):
+    out = _assemble(rc, tmp_path, no_earlier, _review("**Don't merge**: New problem."), None, lookup_failed=True)
+    assert ("**Don't merge**: New problem. "
+            "Also, the earlier findings could not be checked again (see Earlier findings).") in out
+
+
+def test_failed_lookup_with_a_failed_review_still_says_so(rc, tmp_path, no_earlier):
+    out = _assemble(rc, tmp_path, no_earlier, None, None, lookup_failed=True)
+    assert out.startswith(f"{MARKER}\n{HEADING}\n\nThe review failed.")
+    assert rc.LOOKUP_FAILED_LINE in out
+
+
+def test_banner_on_the_kept_comment_flags_it_and_keeps_its_findings(rc, tmp_path):
+    banner = rc.banner("abc123", "https://example.test/run")
+    assert banner.startswith(rc.BANNER_START) and banner.rstrip().endswith(rc.BANNER_END)
+    assert "**Don't merge**" in banner and "abc123" in banner and "(https://example.test/run)" in banner
+
+    # The post job puts it under the marker and heading, replacing an older one.
+    lines = PREVIOUS.splitlines()
+    kept = "\n".join([*lines[:2], "", banner, *lines[2:]])
+    _, before = _prepare(rc, tmp_path, PREVIOUS)
+    _, after = _prepare(rc, tmp_path, kept)
+    assert after == before  # the next round still finds every earlier finding

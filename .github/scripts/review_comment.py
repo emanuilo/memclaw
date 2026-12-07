@@ -12,7 +12,12 @@ Used by .github/workflows/claude-review.yml; the format is in REVIEW.md
   assemble --earlier JSON [--review MD] [--followup TXT] ...
       Put the main review, the checked earlier findings and their details for
       the agent into one comment, on stdout. Forces **Don't merge** when an
-      earlier Must fix is still open (or could not be checked again).
+      earlier Must fix is still open (or could not be checked again), or
+      when the previous comment could not be read (--lookup-failed).
+
+  banner --head SHA --run-url URL
+      The notice the post job puts on top of the previous comment, which it
+      keeps, when that comment could not be read.
 
 Standard library only, so the workflow needs no install step.
 """
@@ -33,6 +38,12 @@ FIXED, WITHDRAWN = "Fixed", "Withdrawn"  # shown once, then dropped
 OPEN, UNCHECKED = "Still open", "Not re-checked"  # carried forward
 DONE = (FIXED, WITHDRAWN)
 MAX_REASON = 200
+# When the previous comment could not be fetched: fail closed.
+LOOKUP_FAILED_LINE = (
+    "- The previous review comment could not be read, so its findings were not checked again."
+)
+LOOKUP_FAILED_REASON = "The earlier findings could not be checked again (see Earlier findings)."
+BANNER_START, BANNER_END = "<!-- claude-review-recheck-failed -->", "<!-- /claude-review-recheck-failed -->"
 
 # "5. **Does it think about future changes?** **Must fix:** text"
 ANSWER_RE = re.compile(r"^(\d+)\.\s.*?\*\*(Must fix|Nice to have):\*\*\s*(.+?)\s*$")
@@ -231,6 +242,25 @@ def clean_review(review: str, drop: set[str]) -> str:
     return "\n".join(x for x in review.splitlines() if x.strip() not in drop).strip()
 
 
+def earlier_section(findings: list[Finding], checks: dict[str, Check], *, lookup_failed: bool) -> list[str]:
+    lines = [earlier_line(f, checks[f.id]) for f in findings]
+    if lookup_failed:
+        lines.append(LOOKUP_FAILED_LINE)
+    return [EARLIER_HEADING, "", *lines, ""] if lines else []
+
+
+def banner(head: str, run_url: str) -> str:
+    """Put on top of the previous comment when it could not be read: that
+    comment is kept, findings and all, and says that this round failed."""
+    return "\n".join([
+        BANNER_START,
+        f"> **Don't merge**: The review of {head} could not read this comment, so it could"
+        " not check the earlier findings below again. This comment is kept as it was until"
+        f" a review succeeds. See [the run]({run_url}).",
+        BANNER_END,
+    ]) + "\n"
+
+
 def assemble(args: argparse.Namespace) -> str:
     data = json.loads(Path(args.earlier).read_text()) if args.earlier else []
     findings = [Finding(**d) for d in data]
@@ -248,16 +278,15 @@ def assemble(args: argparse.Namespace) -> str:
     if review:
         owner, inside = split_details(review)
         dedupe(findings, checks, answer_kinds(owner))
-        if reason := verdict_reason(findings, checks):
+        reason = verdict_reason(findings, checks)
+        if reason := reason or (LOOKUP_FAILED_REASON if args.lookup_failed else None):
             owner = force_verdict(owner.strip(), reason)
         footer = args.footer
     else:
         owner, inside, footer = args.failed, "", ""
 
     out = [args.marker, args.heading, "", owner.strip(), ""]
-    if findings:
-        out += [EARLIER_HEADING, ""]
-        out += [earlier_line(f, checks[f.id]) for f in findings] + [""]
+    out += earlier_section(findings, checks, lookup_failed=args.lookup_failed)
     carry = [
         f"{f.id}. {f.details or 'No details were written for this finding.'}"
         for f in findings
@@ -293,9 +322,15 @@ def main() -> None:
     a.add_argument("--heading", required=True)
     a.add_argument("--footer", default="")
     a.add_argument("--failed", required=True, help="text when the main review failed")
+    a.add_argument("--lookup-failed", action="store_true", help="the previous comment could not be read")
+    b = sub.add_parser("banner")
+    b.add_argument("--head", required=True)
+    b.add_argument("--run-url", required=True)
     args = parser.parse_args()
     if args.cmd == "prepare":
         prepare(args)
+    elif args.cmd == "banner":
+        sys.stdout.write(banner(args.head, args.run_url))
     else:
         sys.stdout.write(assemble(args))
 
