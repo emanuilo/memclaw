@@ -95,3 +95,70 @@ to it.
 **Every review stands alone.** Review the PR as it is now. Never refer to
 earlier reviews, earlier commits' problems, or what changed since: the reader
 may not have seen any of them.
+The workflow adds an "Earlier findings" section and its details below your
+comment (see the next part). Don't write that section yourself.
+
+## Follow-up pass
+
+This part is only for the CI workflow's second pass. The review above ignores
+it, and never sees earlier reviews.
+
+After the review above, the workflow takes the findings out of its previous
+comment on the PR: the **Must fix:** and **Nice to have:** items of the six
+answers, and the earlier findings that were still open. It numbers them E1,
+E2, ... A second pass then checks each one against the code as it is now.
+
+**What the follow-up pass gets.** The PR head is checked out, with the same
+`.claude-review/changes.diff` as the review. Also:
+
+- `.claude-review/followup/earlier.md`: each earlier finding, with its id,
+  its kind, its text for the owner and its details for the agent.
+- `.claude-review/followup/new-review.md`: the new review of the current code.
+
+**What it does.** For each earlier finding, decide only one thing: is it
+**Fixed** or **Still open** in the code as it is now?
+
+- Read the code. Don't trust the PR description or the commit messages.
+- Fixed: the problem no longer happens, with the proposed fix or another one.
+- Still open: the problem still happens, even if only partly. If you can't
+  tell, say Still open.
+- Don't review anything else, and don't add findings.
+- If the new review names the same problem under one of its six questions,
+  give that question's number. Otherwise give `-`.
+
+**What it answers.** Only these lines, nothing else: no heading, no other
+text, no code fence. Exactly one line for each id, in id order:
+
+```
+E1 | Still open | - | <reason>
+E2 | Fixed | - | <reason>
+E3 | Still open | 5 | <reason>
+```
+
+- The fields are separated by ` | `. The second field is `Fixed` or
+  `Still open`. The third is a question number (1 to 6) or `-`; it is always
+  `-` for Fixed.
+- The reason is one sentence that says what the code does now. Write it for
+  the owner, with the plain-language rules of the review above: ASD-STE100,
+  at most 20 words, no code words (no file, function or variable names), and
+  no markdown. Technical detail stays in the details for the agent.
+
+**What the workflow does with it.** The workflow, not a model, does this:
+
+- It adds an "Earlier findings" section after the six answers, one line for
+  each earlier finding: `- **E1 · Still open** · **Nice to have:** <the
+  finding as written before> _Check: <reason>_`.
+- A finding that the new review names again is marked `Still open (see
+  question N)`. It is not carried as an earlier finding, because the new
+  answer N carries it. This happens only if answer N is at least as serious:
+  an earlier Must fix is never carried by a new Nice to have.
+- **Verdict:** an earlier **Must fix:** that is still open (or that could not
+  be checked) makes the verdict **Don't merge**, whatever the review said.
+- **Carry forward:** each finding that is still open keeps its details for the
+  agent, as entry `E<n>.` in the collapsed block, so the next round can check
+  it again. A fixed finding is shown once as Fixed, then drops out.
+- If the follow-up pass fails, or a finding has no valid line (missing, given
+  twice, or in another format), that finding is marked `Not re-checked` and
+  is carried forward as if still open.
+- The follow-up pass is skipped when the previous comment has no findings, or
+  when there is no previous comment.
