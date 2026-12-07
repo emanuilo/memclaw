@@ -20,7 +20,6 @@ folder; from the current folder in a REPL), then ~/.memclaw/.env.
 
 from __future__ import annotations
 
-import importlib.resources
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, fields, replace
@@ -29,6 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+
+from .agent_file import ensure_agent_file
 
 ENV_FILE = Path.home() / ".memclaw" / ".env"
 
@@ -209,12 +210,8 @@ class MemclawConfig(Settings):
         self._init_default_files()
 
     def _init_default_files(self):
-        """Copy default files into memory_dir if they don't exist yet."""
-        defaults = {"AGENTS.md": self.agent_file}
-        for filename, dest in defaults.items():
-            if not dest.exists():
-                src = importlib.resources.files("memclaw.defaults").joinpath(filename)
-                dest.write_text(src.read_text(encoding="utf-8"))
+        """Create the default files in memory_dir, or bring an old AGENTS.md up to date."""
+        ensure_agent_file(self.agent_file)
 
         if not self.memory_file.exists():
             self.memory_file.write_text("# Personal Memory\n")

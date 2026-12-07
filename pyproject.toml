@@ -220,14 +220,20 @@ layers = [
     # The OpenAI adapter (embeddings, transcription, chat), used by the
     # memory index and bot.
     "openai_client",
-    # Settings read from the environment. Imports nothing from memclaw.
+    # Settings read from the environment. On startup it creates AGENTS.md,
+    # or upgrades an old one, through agent_file.
     "config",
+    # Keeping the user's AGENTS.md current across upgrades.
+    "agent_file",
+    # Dated copies of MEMORY.md and AGENTS.md in .history/.
+    "history",
 ]
 # Every top-level module must be placed in a layer above; a new module fails
 # lint-imports until someone decides where it belongs.
 exhaustive = true
-# Data files (AGENTS.md, Cursor hook script) copied out at runtime, not code
-# that is imported. Covered by its own contract below.
+# Data files (AGENTS.md, Cursor hook script) copied out at runtime, plus the
+# one function that reads the default AGENTS.md. Covered by its own contract
+# below.
 exhaustive_ignores = ["defaults"]
 
 [[tool.importlinter.contracts]]

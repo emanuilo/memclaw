@@ -73,8 +73,9 @@ Search and memory tuning (weights, decay, chunk sizes) is listed in the [Memory 
 ~/.memclaw/
 ├── .env                   # Saved config and keys
 ├── MEMORY.md              # Profile + index, written only by consolidation
-├── .history/              # MEMORY.md before each consolidation (last 60)
-├── AGENTS.md              # Agent instructions + your saved preferences
+├── .history/              # MEMORY.md before each consolidation (last 60), AGENTS.md before its upgrade
+├── AGENTS.md              # Persona + your saved preferences (yours to edit)
+├── .agents-rules-moved    # Marker: old rules taken out of AGENTS.md (once)
 ├── memclaw.db             # SQLite index (embeddings + FTS5, images, reminders)
 ├── meta.json              # Consolidation progress
 ├── sessions.json          # Conversation session per chat

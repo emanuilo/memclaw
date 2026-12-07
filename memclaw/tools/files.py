@@ -98,7 +98,7 @@ async def update_instructions(ctx: ToolContext, args: dict) -> str:
     instruction: str = args["instruction"].strip()
     agent_file = ctx.config.agent_file
     entry = f"\n- {instruction}\n"
-    with open(agent_file, "a") as f:
+    with open(agent_file, "a", encoding="utf-8") as f:
         f.write(entry)
     logger.info("  → update_instructions: appended to AGENTS.md")
     return f"Instruction saved: {instruction}"
@@ -124,7 +124,7 @@ async def file_write(ctx: ToolContext, args: dict) -> str:
             "by Memclaw. Use memory_save to add a memory."
         )
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(args["content"])
+    resolved.write_text(args["content"], encoding="utf-8")
     logger.info("  → file_write: wrote {path}", path=resolved)
     # Index under the same (unresolved) path the index sync uses.
     path = config.memory_dir / rel
@@ -139,7 +139,7 @@ async def file_read(ctx: ToolContext, args: dict) -> str:
         return f"Blocked: path is outside {safe_root} or is one of Memclaw's internal files."
     if not resolved.exists():
         return f"File not found: {resolved}"
-    text = resolved.read_text()
+    text = resolved.read_text(encoding="utf-8")
     logger.info("  → file_read: read {path} ({n} chars)", path=resolved, n=len(text))
     return text
 

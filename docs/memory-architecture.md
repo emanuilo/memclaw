@@ -39,11 +39,19 @@ The conversation is bounded only by the backend's own context management (e.g. C
 
 The system prompt is **static for a session**, so the backend can prompt-cache it. It is built when a session is created and contains:
 
-1. **AGENTS.md** — your behavioural instructions (editable via the `update_instructions` tool).
-2. Reply-formatting rules and a description of the per-message context block.
-3. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
+1. **AGENTS.md** — yours: the persona and your behavioural instructions (editable via the `update_instructions` tool). It names no tools.
+2. **Memclaw's rules** — which tool to use when, what to save, the filesystem boundary. They are in the code, so they change with the tools; AGENTS.md wins on style and standing instructions.
+3. Reply-formatting rules and a description of the per-message context block.
+4. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
 
 The template, and the fingerprint described above, are in `memclaw/instructions.py`.
+
+Until December 2026 the rules lived in AGENTS.md, which is copied once at setup, so old installs kept old tool names. On the first start after the upgrade Memclaw takes them out (`memclaw/agent_file.py`):
+
+- An AGENTS.md that starts with one of those shipped defaults, unedited, is slimmed to today's default; anything appended after it (your instructions) is kept.
+- In an edited file, a section (a `## ` heading up to the next one) is removed only when all of it is still exactly as Memclaw shipped it. A section you changed or added to is kept whole, heading included; so are the title, the persona and `## User instructions`.
+
+The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-moved`, records that the upgrade is done, so it never runs again: a rule section you put back later stays. A new install gets the marker with its default AGENTS.md. If the file can't be read or written, it is left as it was, a warning is logged, and the upgrade is tried again on the next start.
 
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
@@ -69,7 +77,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ```
 ~/.memclaw/
 ├── MEMORY.md                  # Profile + index, written only by consolidation
-├── .history/                  # MEMORY.md before each consolidation (last 60)
+├── .history/                  # MEMORY.md before each consolidation (last 60), AGENTS.md before its upgrade
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes

@@ -16,13 +16,14 @@ import contextlib
 import json
 import re
 import time
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Protocol
 
 from loguru import logger
 
 from ..config import MemclawConfig
+from ..history import save_copy
 from .index import MemoryIndex
 from .notes import MemoryStore
 from .refs import check_references
@@ -32,7 +33,6 @@ from .refs import check_references
 _CONSOLIDATION_RETRY_S = 3600
 
 # Dated copies of MEMORY.md kept from before each consolidation.
-_HISTORY_DIR = ".history"
 _HISTORY_KEEP = 60
 
 # Daily-file text sent to one consolidation call (~20k tokens).
@@ -326,20 +326,10 @@ class Consolidator:
             logger.warning("MEMORY.md changed during consolidation; will retry later")
             return False
         if existing_memory.strip():
-            self._save_history(existing_memory)
+            save_copy(self.config.memory_dir, "MEMORY", existing_memory, keep=_HISTORY_KEEP)
         added_since = current[len(existing_memory):]
         self.config.memory_file.write_text(new_memory.rstrip("\n") + "\n" + added_since)
         return True
-
-    def _save_history(self, memory: str) -> None:
-        """Keep a dated copy of MEMORY.md as it was before a consolidation,
-        in a hidden directory (not indexed, not reachable by the file
-        tools), pruned to the last `_HISTORY_KEEP`."""
-        history = self.config.memory_dir / _HISTORY_DIR
-        history.mkdir(exist_ok=True)
-        (history / f"MEMORY-{datetime.now():%Y-%m-%d-%H%M%S}.md").write_text(memory)
-        for old in sorted(history.glob("MEMORY-*.md"))[:-_HISTORY_KEEP]:
-            old.unlink()
 
     # ── The marker (meta.json) ───────────────────────────────────────
 
