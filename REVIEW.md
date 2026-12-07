@@ -105,7 +105,7 @@ it, and never sees earlier reviews.
 
 After the review above, the workflow takes the findings out of its previous
 comment on the PR: the **Must fix:** and **Nice to have:** items of the six
-answers, and the earlier findings that were still open. It numbers them E1,
+answers, and the earlier findings that were still open (or not re-checked). It numbers them E1,
 E2, ... A second pass then checks each one against the code as it is now.
 
 **What the follow-up pass gets.** The PR head is checked out, with the same
@@ -116,10 +116,14 @@ E2, ... A second pass then checks each one against the code as it is now.
 - `.claude-review/followup/new-review.md`: the new review of the current code.
 
 **What it does.** For each earlier finding, decide only one thing: is it
-**Fixed** or **Still open** in the code as it is now?
+**Fixed**, **Withdrawn** or **Still open** in the code as it is now?
 
 - Read the code. Don't trust the PR description or the commit messages.
 - Fixed: the problem no longer happens, with the proposed fix or another one.
+- Withdrawn: the code shows that the finding was wrong from the start: the
+  problem it describes never happened. Use it only when the code proves this.
+  A problem that you think is small, or a fix that you don't like, is not
+  wrong: say Still open.
 - Still open: the problem still happens, even if only partly. If you can't
   tell, say Still open.
 - Don't review anything else, and don't add findings.
@@ -133,12 +137,14 @@ text, no code fence. Exactly one line for each id, in id order:
 E1 | Still open | - | <reason>
 E2 | Fixed | - | <reason>
 E3 | Still open | 5 | <reason>
+E4 | Withdrawn | - | <reason>
 ```
 
-- The fields are separated by ` | `. The second field is `Fixed` or
-  `Still open`. The third is a question number (1 to 6) or `-`; it is always
-  `-` for Fixed.
-- The reason is one sentence that says what the code does now. Write it for
+- The fields are separated by ` | `. The second field is `Fixed`,
+  `Withdrawn` or `Still open`. The third is a question number (1 to 6) or
+  `-`; it is always `-` for Fixed and Withdrawn.
+- The reason is one sentence that says what the code does now. For
+  Withdrawn, it says why the finding was wrong. Write it for
   the owner, with the plain-language rules of the review above: ASD-STE100,
   at most 20 words, no code words (no file, function or variable names), and
   no markdown. Technical detail stays in the details for the agent.
@@ -153,10 +159,12 @@ E3 | Still open | 5 | <reason>
   answer N carries it. This happens only if answer N is at least as serious:
   an earlier Must fix is never carried by a new Nice to have.
 - **Verdict:** an earlier **Must fix:** that is still open (or that could not
-  be checked) makes the verdict **Don't merge**, whatever the review said.
+  be checked) makes the verdict **Don't merge**, whatever the review said. A
+  fixed or withdrawn Must fix does not.
 - **Carry forward:** each finding that is still open keeps its details for the
   agent, as entry `E<n>.` in the collapsed block, so the next round can check
-  it again. A fixed finding is shown once as Fixed, then drops out.
+  it again. A fixed or withdrawn finding is shown once, with its reason, then
+  drops out.
 - If the follow-up pass fails, or a finding has no valid line (missing, given
   twice, or in another format), that finding is marked `Not re-checked` and
   is carried forward as if still open.

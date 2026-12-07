@@ -266,3 +266,47 @@ def test_carried_and_new_findings_are_counted_once(rc, tmp_path, earlier):
         ("Nice to have", "Two copies of the backup code. Use one."),
     ]
     assert [f["details"].split()[0] for f in next_round] == ["**New**", "**Dup**"]
+
+
+# ────────────────────────────────────────────────────────────────────
+# Withdrawn: the finding was wrong from the start
+# ────────────────────────────────────────────────────────────────────
+
+def test_withdrawn_must_fix_does_not_force_dont_merge(rc, tmp_path, earlier):
+    out = _assemble(rc, tmp_path, earlier, _review(),
+                    "E1 | Withdrawn | - | The app never deletes the text; it only reads it.\n"
+                    "E2 | Fixed | - | One copy now.")
+    assert "**Merge**: Fine." in out
+    assert "Don't merge" not in out
+    assert "- **E1 · Withdrawn** · **Must fix:** The cleanup can lose" in out
+    assert "_Check: The app never deletes the text; it only reads it._" in out
+
+
+def test_withdrawn_finding_is_shown_once_then_drops_out(rc, tmp_path, earlier):
+    out = _assemble(rc, tmp_path, earlier, _review(),
+                    "E1 | Withdrawn | - | Never happened.\nE2 | Still open | - | Both copies remain.")
+    assert "E1. " not in out  # no details carried
+    assert "E2. **Dup**" in out
+
+    _, next_round = _prepare(rc, tmp_path, out)
+    assert [f["text"] for f in next_round] == ["Two copies of the backup code. Use one."]
+
+
+def test_withdrawn_ignores_a_question_number(rc, tmp_path, earlier):
+    out = _assemble(rc, tmp_path, earlier, _review(a5="**Must fix:** New. Fix it."),
+                    "E1 | Withdrawn | 5 | Never happened.\nE2 | Fixed | - | ok")
+    assert "- **E1 · Withdrawn** ·" in out
+    assert "see question" not in out
+
+
+@pytest.mark.parametrize("line", [
+    "E1 | Withdrawn | - |",  # no reason
+    "E1 | Withdrawn? | - | Maybe wrong.",  # unsure
+    "E1 | Unsure | - | Could not tell.",
+    "E1 | Withdrawn | 7 | Not a question.",
+])
+def test_unsure_or_invalid_withdrawal_keeps_the_must_fix_open(rc, tmp_path, earlier, line):
+    out = _assemble(rc, tmp_path, earlier, _review(), f"{line}\nE2 | Fixed | - | ok")
+    assert "- **E1 · Not re-checked** ·" in out
+    assert "E1. **No backup**" in out
+    assert "**Don't merge**: An earlier Must fix was not checked again" in out

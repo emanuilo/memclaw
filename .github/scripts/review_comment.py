@@ -29,7 +29,9 @@ from pathlib import Path
 EARLIER_HEADING = "#### Earlier findings"
 DETAILS_SUMMARY = "<summary>Details for the agent</summary>"
 KINDS = ("Must fix", "Nice to have")
-FIXED, OPEN, UNCHECKED = "Fixed", "Still open", "Not re-checked"
+FIXED, WITHDRAWN = "Fixed", "Withdrawn"  # shown once, then dropped
+OPEN, UNCHECKED = "Still open", "Not re-checked"  # carried forward
+DONE = (FIXED, WITHDRAWN)
 MAX_REASON = 200
 
 # "5. **Does it think about future changes?** **Must fix:** text"
@@ -37,11 +39,11 @@ ANSWER_RE = re.compile(r"^(\d+)\.\s.*?\*\*(Must fix|Nice to have):\*\*\s*(.+?)\s
 # "- **E2 · Still open** · **Nice to have:** text _Check: reason_"
 # "- **E2 · Still open (see question 5)** · ..." is not carried: answer 5 is.
 EARLIER_RE = re.compile(
-    r"^- \*\*E\d+ · (Fixed|Still open|Not re-checked)( \(see question \d\))?\*\*"
+    r"^- \*\*E\d+ · (Fixed|Withdrawn|Still open|Not re-checked)( \(see question \d\))?\*\*"
     r" · \*\*(Must fix|Nice to have):\*\* (.+?)(?: _Check: .*_)?\s*$"
 )
 DETAILS_ENTRY_RE = re.compile(r"^(E?\d+)\.\s+(.*)$")
-FOLLOWUP_RE = re.compile(r"^E(\d+) \| (Fixed|Still open) \| ([1-6]|-) \| (.+)$")
+FOLLOWUP_RE = re.compile(r"^E(\d+) \| (Fixed|Withdrawn|Still open) \| ([1-6]|-) \| (.+)$")
 VERDICT_RE = re.compile(r"^\*\*(Merge|Don't merge)\*\*:?\s*(.*)$")
 
 
@@ -94,7 +96,7 @@ def details_entries(inside: str, keys: set[str]) -> dict[str, str]:
 
 def extract_findings(previous: str) -> list[Finding]:
     """The findings of our previous comment that still need a check: its own
-    answers' findings, then its earlier findings that are not fixed."""
+    answers' findings, then its earlier findings that are not fixed or withdrawn."""
     outside, inside = split_details(previous)
     answers_part, _, earlier_part = outside.partition(EARLIER_HEADING)
     raw: list[tuple[str, str, str]] = []  # (details key, kind, text)
@@ -103,7 +105,7 @@ def extract_findings(previous: str) -> list[Finding]:
             raw.append((m.group(1), m.group(2), m.group(3)))
     for line in earlier_part.splitlines():
         m = EARLIER_RE.match(line)
-        if m and m.group(1) != FIXED and not m.group(2):
+        if m and m.group(1) not in DONE and not m.group(2):
             key = line.split("·")[0].removeprefix("- **").strip()
             raw.append((key, m.group(3), m.group(4)))
     details = details_entries(inside, {key for key, _, _ in raw})
@@ -190,7 +192,7 @@ def earlier_line(f: Finding, c: Check) -> str:
 
 
 def carried(f: Finding, c: Check) -> bool:
-    return c.status != FIXED and c.same_as is None
+    return c.status not in DONE and c.same_as is None
 
 
 def force_verdict(owner: str, reason: str) -> str:

@@ -8,7 +8,8 @@ name: Claude design review
 #   1. Review: a fresh review of the PR as it is now. It never sees earlier
 #      comments: they are fetched only after it has finished.
 #   2. Follow-up: takes the findings of our previous comment and only marks
-#      each one Fixed or Still open. Skipped when there are none.
+#      each one Fixed, Withdrawn (wrong from the start) or Still open.
+#      Skipped when there are none.
 # .github/scripts/review_comment.py (no model) builds one comment from both:
 # still-open findings are carried into it so the next round checks them again,
 # and an earlier Must fix that is still open forces "Don't merge".
@@ -189,7 +190,7 @@ jobs:
             echo "::warning::No REVIEW.md has a follow-up pass section; earlier findings are not re-checked."
           fi
 
-      # Pass 2: only marks each earlier finding Fixed or Still open. A narrow
+      # Pass 2: only marks each earlier finding Fixed, Withdrawn or Still open. A narrow
       # check against named files and lines, so a smaller model, less effort
       # and fewer turns than the review.
       - name: Hand the follow-up pass its inputs
