@@ -1,9 +1,19 @@
 name: Claude design review
 
 # One Claude comment per PR, following REVIEW.md. Each push re-reviews the whole
-# PR (against its base) and replaces that same comment with a fresh review of
-# the PR as it is now, never referring to earlier versions. Advisory only:
-# it never fails the PR.
+# PR (against its base) and replaces that same comment. Advisory only: it never
+# fails the PR.
+#
+# Two passes (REVIEW.md, "Follow-up pass"):
+#   1. Review: a fresh review of the PR as it is now. It never sees earlier
+#      comments: they are fetched only after it has finished.
+#   2. Follow-up: takes the findings of our previous comment and only marks
+#      each one Fixed, Withdrawn (wrong from the start) or Still open.
+#      Skipped when there are none.
+# .github/scripts/review_comment.py (no model) builds one comment from both:
+# still-open findings are carried into it so the next round checks them again,
+# and an earlier Must fix that is still open forces "Don't merge".
+# The review job only reads; the post job is the only one that can write.
 #
 # Fork PRs get no secrets, so they're skipped; a maintainer can run this
 # workflow by hand (workflow_dispatch) with the PR number. Claude can only read
@@ -30,7 +40,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
 
 env:
   PR: ${{ github.event.pull_request.number || inputs.pr }}
@@ -43,9 +52,20 @@ jobs:
     # Drafts are skipped until they're marked ready.
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     # Advisory: nothing in this job, not even a GitHub API error, fails the PR.
     continue-on-error: true
+    # Read-only: Claude runs here, so this token can't post or change anything.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # The finished comment, base64 (empty if there is nothing to post).
+      comment: ${{ steps.assemble.outputs.comment }}
+      # Set when the previous comment could not be read: the post job then
+      # keeps that comment and puts this notice (base64) on top of it.
+      lookup_failed: ${{ steps.earlier.outputs.lookup_failed }}
+      banner: ${{ steps.assemble.outputs.banner }}
     steps:
       # Without a secret there is nothing to review with: say so and stop,
       # instead of failing every PR.
@@ -110,6 +130,7 @@ jobs:
           git show "$rules_sha:REVIEW.md" > "$OUT/rules/REVIEW.md"
           echo "rules_ref=$rules_sha" >> "$GITHUB_OUTPUT"
 
+      # Pass 1. Nothing from earlier reviews exists in the checkout yet.
       - name: Review
         id: review
         if: steps.auth.outputs.ok == 'true'
@@ -137,10 +158,111 @@ jobs:
             --effort medium
             --setting-sources user
             --max-turns 40
+            --tools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
             --allowedTools "Read(./**),Grep,Glob"
-            --disallowedTools "Bash,Write,Edit,NotebookEdit"
+            --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch"
 
-      - name: Post or update the review comment
+      # Both passes write the same execution file ($RUNNER_TEMP/
+      # claude-execution-output.json), so pass 1's answer is saved before
+      # pass 2 can overwrite it.
+      - name: Save the review
+        if: steps.auth.outputs.ok == 'true'
+        run: |
+          exec_file="${{ steps.review.outputs.execution_file }}"
+          if [ -s "$exec_file" ]; then
+            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$RUNNER_TEMP/review.md" || : > "$RUNNER_TEMP/review.md"
+          else
+            : > "$RUNNER_TEMP/review.md"
+          fi
+
+      # Only now, with pass 1 done, is the previous comment fetched. It is our
+      # own: written by this workflow and starting with the marker. If it
+      # can't be read, that is not "no earlier comment": fail closed.
+      - name: Find the earlier findings
+        id: earlier
+        if: steps.auth.outputs.ok == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" > "$RUNNER_TEMP/comments.json" \
+            && jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .body // empty' \
+              "$RUNNER_TEMP/comments.json" > "$RUNNER_TEMP/previous.md"; then
+            echo "lookup_failed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not read the previous review comment, so its findings are not re-checked. The comment is kept and flagged."
+            echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
+            : > "$RUNNER_TEMP/previous.md"
+          fi
+          count=$(python3 .github/scripts/review_comment.py prepare "$RUNNER_TEMP/previous.md" "$RUNNER_TEMP/earlier")
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "Earlier findings to check: $count"
+          # The script comes from the PR head; the rules from the base branch,
+          # like the review's, unless that REVIEW.md predates the follow-up
+          # pass (then the PR's copy, else this workflow's commit's).
+          base_sha=$(git rev-parse "origin/${{ steps.pr.outputs.base }}")
+          for sha in "$base_sha" HEAD "$GITHUB_SHA"; do
+            if git show "$sha:REVIEW.md" 2>/dev/null | grep -qx '## Follow-up pass'; then
+              mkdir -p "$OUT/followup"
+              git show "$sha:REVIEW.md" > "$OUT/followup/REVIEW.md"
+              echo "rules=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+          if [ "$count" -gt 0 ] && [ ! -s "$OUT/followup/REVIEW.md" ]; then
+            echo "::warning::No REVIEW.md has a follow-up pass section; earlier findings are not re-checked."
+          fi
+
+      # Pass 2: only marks each earlier finding Fixed, Withdrawn or Still open. A narrow
+      # check against named files and lines, so a smaller model, less effort
+      # and fewer turns than the review.
+      - name: Hand the follow-up pass its inputs
+        id: followup
+        if: >-
+          steps.auth.outputs.ok == 'true' && steps.review.outcome == 'success'
+          && steps.earlier.outputs.count > 0 && steps.earlier.outputs.rules == 'true'
+        continue-on-error: true
+        env:
+          EARLIER: ${{ runner.temp }}/earlier
+        run: |
+          cp "$EARLIER/earlier.md" "$OUT/followup/earlier.md"
+          cp "$RUNNER_TEMP/review.md" "$OUT/followup/new-review.md"
+
+      - name: Follow-up pass
+        id: followup_run
+        if: steps.followup.outcome == 'success'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          github_token: ${{ github.token }}
+          prompt: |
+            Do the follow-up pass for pull request #${{ env.PR }} of ${{ github.repository }},
+            exactly as the "Follow-up pass" section of .claude-review/followup/REVIEW.md
+            says. The PR head is checked out. Its changes against
+            `${{ steps.pr.outputs.base }}` are in .claude-review/changes.diff.
+
+            - The earlier findings are in .claude-review/followup/earlier.md.
+            - The new review is in .claude-review/followup/new-review.md.
+
+            Your final message must be only the lines that section defines, nothing
+            else. You can't write files or post to GitHub; the workflow uses your answer.
+          claude_args: |
+            --model claude-sonnet-5-5
+            --effort medium
+            --setting-sources user
+            --max-turns 20
+            --tools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --allowedTools "Read(./**),Grep,Glob"
+            --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch"
+
+      - name: Build the comment
+        id: assemble
         if: steps.auth.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,44 +272,107 @@ jobs:
           head="${{ steps.pr.outputs.head }}"
           rules="${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.gather.outputs.rules_ref }}/REVIEW.md"
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # Claude's final answer is the review. It gets no write access, so text
-          # in a PR can't make it change files (e.g. .git/config) in the checkout.
-          exec_file="${{ steps.review.outputs.execution_file }}"
+          # Each pass's final answer (pass 1's was saved right after it ran).
+          # Neither pass gets write access, so text in a PR can't make it
+          # change files (e.g. .git/config) in the checkout.
+          exec_file="${{ steps.followup_run.outputs.execution_file }}"
           if [ -s "$exec_file" ]; then
-            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$OUT/review.md" || true
-          fi
-          ok=false
-          if [ "${{ steps.review.outcome }}" = success ] && [ -s "$OUT/review.md" ]; then
-            ok=true
+            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$RUNNER_TEMP/followup.txt" || : > "$RUNNER_TEMP/followup.txt"
           else
+            : > "$RUNNER_TEMP/followup.txt"
+          fi
+          if [ "${{ steps.review.outcome }}" != success ] || [ ! -s "$RUNNER_TEMP/review.md" ]; then
             echo "::warning::Claude design review failed; see the Review step's log."
+            : > "$RUNNER_TEMP/review.md"
+          fi
+          if [ "${{ steps.followup_run.outcome }}" = failure ]; then
+            echo "::warning::The follow-up pass failed; earlier findings are marked not re-checked."
+            : > "$RUNNER_TEMP/followup.txt"
           fi
           # Never post a secret, whatever a PR talked Claude into writing.
-          for secret in "$OAUTH" "$API_KEY" "$GH_TOKEN"; do
-            if [ -n "$secret" ] && grep -qF -- "$secret" "$OUT/review.md" 2>/dev/null; then
-              echo "::warning::The review contained a secret and was not posted."
-              ok=false
-              : > "$OUT/review.md"
+          has_secret() {
+            for secret in "$OAUTH" "$API_KEY" "$GH_TOKEN"; do
+              if [ -n "$secret" ] && grep -qF -- "$secret" "$1" 2>/dev/null; then return 0; fi
+            done
+            return 1
+          }
+          for f in review.md followup.txt; do
+            if has_secret "$RUNNER_TEMP/$f"; then
+              echo "::warning::A pass's answer ($f) contained a secret and was dropped."
+              : > "$RUNNER_TEMP/$f"
             fi
           done
-          {
-            echo "$MARKER"
-            echo "$HEADING"
-            echo
-            if [ "$ok" = true ]; then
-              # The marker and heading are ours; drop them if Claude wrote them too.
-              grep -vxF -e "$MARKER" -e "$HEADING" "$OUT/review.md" || true
-              echo
-              echo "<sub>Reviewed at $head against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md]($rules).</sub>"
-            else
-              # Don't leave an older review standing as if it covered this commit.
-              echo "The review of $head failed, so there is no review of the current code. See [the run]($run_url)."
-            fi
-          } > "$RUNNER_TEMP/comment.md"
+          # A failed review must not leave an older one standing as if it
+          # covered this commit; earlier findings are still carried.
+          failed="The review of $head failed, so there is no review of the current code. See [the run]($run_url)."
+          review_arg=""
+          [ -s "$RUNNER_TEMP/review.md" ] && review_arg="$RUNNER_TEMP/review.md"
+          lookup_arg=()
+          if [ "${{ steps.earlier.outputs.lookup_failed }}" != false ]; then
+            lookup_arg=(--lookup-failed)
+            echo "banner=$(python3 .github/scripts/review_comment.py banner --head "$head" --run-url "$run_url" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          fi
+          python3 .github/scripts/review_comment.py assemble \
+            --earlier "$RUNNER_TEMP/earlier/earlier.json" \
+            --review "$review_arg" \
+            --followup "$RUNNER_TEMP/followup.txt" \
+            --marker "$MARKER" --heading "$HEADING" \
+            --footer "<sub>Reviewed at $head against \`${{ steps.pr.outputs.base }}\`, following [REVIEW.md]($rules).</sub>" \
+            --failed "$failed" "${lookup_arg[@]}" > "$RUNNER_TEMP/comment.md"
+          # Last guard, over everything carried from the previous comment too.
+          if has_secret "$RUNNER_TEMP/comment.md"; then
+            echo "::warning::The comment contained a secret and was not posted."
+            printf '%s\n%s\n\n%s\n' "$MARKER" "$HEADING" "$failed" > "$RUNNER_TEMP/comment.md"
+          fi
+          echo "comment=$(base64 -w0 "$RUNNER_TEMP/comment.md")" >> "$GITHUB_OUTPUT"
+
+  post:
+    needs: review
+    # The review job never fails the run (continue-on-error), so run unless cancelled.
+    if: ${{ !cancelled() && needs.review.outputs.comment != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    # The only job that can write, and it runs no model and checks out nothing.
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the review comment
+        # pipefail: if the lookup below fails, post nothing (the old comment stays).
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT: ${{ needs.review.outputs.comment }}
+          LOOKUP_FAILED: ${{ needs.review.outputs.lookup_failed }}
+          BANNER: ${{ needs.review.outputs.banner }}
+        run: |
+          echo "$COMMENT" | base64 -d > "$RUNNER_TEMP/comment.md"
           # Our earlier comment: written by this workflow and starting with the
-          # marker. It is replaced whole; the new review doesn't build on it.
-          id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            | jq -r --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first | .id // empty')
+          # marker. It is replaced whole; still-open findings were carried into
+          # the new body by the review job.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            | jq --arg m "$MARKER" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))] | first // {}' \
+            > "$RUNNER_TEMP/previous.json"
+          id=$(jq -r '.id // empty' "$RUNNER_TEMP/previous.json")
+          if [ "$LOOKUP_FAILED" != false ] && [ -n "$id" ]; then
+            # The review couldn't read this comment, so the new body lacks its
+            # findings. Keep the comment and put the notice on top instead
+            # (replacing an older notice, between its first and last lines).
+            echo "::warning::The review could not read the previous comment; it is kept and flagged instead of replaced."
+            echo "$BANNER" | base64 -d > "$RUNNER_TEMP/banner.md"
+            start=$(head -n 1 "$RUNNER_TEMP/banner.md")
+            end=$(tail -n 1 "$RUNNER_TEMP/banner.md")
+            jq -r '.body | sub("\\s+$"; "")' "$RUNNER_TEMP/previous.json" > "$RUNNER_TEMP/old.md"
+            {
+              head -n 2 "$RUNNER_TEMP/old.md"
+              echo
+              cat "$RUNNER_TEMP/banner.md"
+              echo
+              tail -n +3 "$RUNNER_TEMP/old.md" \
+                | awk -v s="$start" -v e="$end" '$0 == s {skip = 1} !skip {print} $0 == e {skip = 0}' \
+                | sed '/./,$!d'
+            } > "$RUNNER_TEMP/comment.md"
+          fi
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
           else
