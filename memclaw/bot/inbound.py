@@ -37,6 +37,7 @@ from .pdf import (
     extract_pdf_text,
     is_hard_reject,
     registry_description,
+    unreadable_note,
 )
 
 TRANSCRIPTION_FAILED = (
@@ -149,11 +150,14 @@ class Inbound:
             data, result, filename=filename, caption=caption,
             media_ref=media_ref, media_dir=media_dir,
         )
-        if result.error:
+        if result.error and not caption:
             reply = f"{result.error}\n\n{PDF_KEPT}" if pdf_id is not None else result.error
             return PdfIntake(reply=reply)
+        # A locked or scanned PDF with a caption still goes to the agent, so
+        # the caption can be remembered.
+        text = unreadable_note(result.error) if result.error else result.text
         return PdfIntake(prompt=await self.pdf_prompt(
-            result.text, filename=filename, caption=caption,
+            text, filename=filename, caption=caption,
             truncated=result.truncated, pdf_id=pdf_id,
         ))
 

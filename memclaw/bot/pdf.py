@@ -75,6 +75,19 @@ def registry_description(filename: str, text: str, caption: str, error: str | No
     return "\n".join(lines)
 
 
+def unreadable_note(error: str) -> str:
+    """What the agent is told in place of the text of a kept PDF it can't
+    read, so it can still act on the caption and tell the user why."""
+    reason = (
+        "it is password-protected" if error == PDF_ENCRYPTED
+        else "it has no text layer (it may be scanned images only)"
+    )
+    return (
+        f"(The text of this PDF can't be read: {reason}. "
+        "Only the caption is known. Tell the user the text couldn't be read.)"
+    )
+
+
 def extract_pdf_text(data: bytes) -> PdfText:
     """Text from a PDF's bytes, or a PdfText whose *error* explains why not.
 

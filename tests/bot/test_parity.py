@@ -723,7 +723,7 @@ async def test_pdf_kept_nowhere_when_registration_fails(chat):
 
 async def test_encrypted_pdf_is_kept(chat):
     from memclaw.bot.pdf import PDF_ENCRYPTED, PDF_KEPT
-    await chat.pdf(data=make_encrypted_pdf())
+    await chat.pdf(caption="", data=make_encrypted_pdf())
     assert chat.agent.calls == []
     assert chat.replies == [f"{PDF_ENCRYPTED}\n\n{PDF_KEPT}"]
     [row] = chat.agent.index.rows
@@ -765,10 +765,26 @@ async def test_oversized_pdf_is_rejected(chat):
 
 async def test_image_only_pdf_is_kept(chat):
     from memclaw.bot.pdf import PDF_KEPT, PDF_NO_TEXT
-    await chat.pdf(data=make_blank_pdf())
+    await chat.pdf(caption="", data=make_blank_pdf())
     assert chat.agent.calls == []
     assert chat.replies == [f"{PDF_NO_TEXT}\n\n{PDF_KEPT}"]
     assert "No extractable text" in chat.agent.index.rows[0]["description"]
+
+
+@pytest.mark.parametrize(("make", "reason"), [
+    (make_encrypted_pdf, "it is password-protected"),
+    (make_blank_pdf, "it has no text layer"),
+])
+async def test_unreadable_pdf_caption_reaches_the_agent(chat, make, reason):
+    await chat.pdf(caption="my lease, ends May 2027", data=make())
+    [call] = chat.agent.calls
+    assert "The original PDF file is saved (pdf id 1)." in call["prompt"]
+    assert "Caption: my lease, ends May 2027" in call["prompt"]
+    assert f"can't be read: {reason}" in call["prompt"]
+    assert "NOT been saved yet" in call["prompt"]
+    assert chat.replies == ["Got it."]
+    [row] = chat.agent.index.rows
+    assert row["kind"] == "pdf" and row["caption"] == "my lease, ends May 2027"
 
 
 async def test_corrupt_pdf_is_not_stored(chat):
