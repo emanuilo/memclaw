@@ -38,13 +38,15 @@ fits what's already there.
 ## The comment
 
 Two parts: a short one for the PR's owner, then the details for the agent
-that will make the changes. Start the comment with the verdict: no greeting,
-no "here is the review", no heading.
+that will make the changes. Start the comment with the sentence on what the
+PR does: no greeting, no "here is the review", no heading.
 
 **For the owner (on top).** The owner must understand it in ten seconds,
 without reading the code. Use exactly this shape:
 
 ```
+<one plain sentence that says what the PR does>
+
 **Merge** or **Don't merge**: <the main reason, one short sentence>
 
 1. **Does the PR make sense?** <answer>
@@ -55,6 +57,8 @@ without reading the code. Use exactly this shape:
 6. **Could it be simpler or done better?** <answer>
 ```
 
+- The first line says what the PR does, in one plain sentence. It
+  describes the change; it doesn't judge it.
 - The verdict is one line. **Don't merge** if at least one answer has a
   **Must fix:**. Otherwise **Merge**, even with **Nice to have:** items.
 - Answer all six questions, in this order. Never skip one, and never add
