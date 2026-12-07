@@ -160,6 +160,19 @@ jobs:
             --allowedTools "Read(./**),Grep,Glob"
             --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch"
 
+      # Both passes write the same execution file ($RUNNER_TEMP/
+      # claude-execution-output.json), so pass 1's answer is saved before
+      # pass 2 can overwrite it.
+      - name: Save the review
+        if: steps.auth.outputs.ok == 'true'
+        run: |
+          exec_file="${{ steps.review.outputs.execution_file }}"
+          if [ -s "$exec_file" ]; then
+            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$RUNNER_TEMP/review.md" || : > "$RUNNER_TEMP/review.md"
+          else
+            : > "$RUNNER_TEMP/review.md"
+          fi
+
       # Only now, with pass 1 done, is the previous comment fetched. It is our
       # own: written by this workflow and starting with the marker.
       - name: Find the earlier findings
@@ -203,8 +216,7 @@ jobs:
           EARLIER: ${{ runner.temp }}/earlier
         run: |
           cp "$EARLIER/earlier.md" "$OUT/followup/earlier.md"
-          exec_file="${{ steps.review.outputs.execution_file }}"
-          jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$OUT/followup/new-review.md"
+          cp "$RUNNER_TEMP/review.md" "$OUT/followup/new-review.md"
 
       - name: Follow-up pass
         id: followup_run
@@ -248,17 +260,15 @@ jobs:
           head="${{ steps.pr.outputs.head }}"
           rules="${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.gather.outputs.rules_ref }}/REVIEW.md"
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # Each pass's final answer. Neither gets write access, so text in a
-          # PR can't make it change files (e.g. .git/config) in the checkout.
-          result() {
-            if [ -s "$1" ]; then
-              jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$1" > "$2" || : > "$2"
-            else
-              : > "$2"
-            fi
-          }
-          result "${{ steps.review.outputs.execution_file }}" "$RUNNER_TEMP/review.md"
-          result "${{ steps.followup_run.outputs.execution_file }}" "$RUNNER_TEMP/followup.txt"
+          # Each pass's final answer (pass 1's was saved right after it ran).
+          # Neither pass gets write access, so text in a PR can't make it
+          # change files (e.g. .git/config) in the checkout.
+          exec_file="${{ steps.followup_run.outputs.execution_file }}"
+          if [ -s "$exec_file" ]; then
+            jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$exec_file" > "$RUNNER_TEMP/followup.txt" || : > "$RUNNER_TEMP/followup.txt"
+          else
+            : > "$RUNNER_TEMP/followup.txt"
+          fi
           if [ "${{ steps.review.outcome }}" != success ] || [ ! -s "$RUNNER_TEMP/review.md" ]; then
             echo "::warning::Claude design review failed; see the Review step's log."
             : > "$RUNNER_TEMP/review.md"
