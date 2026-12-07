@@ -46,7 +46,12 @@ The system prompt is **static for a session**, so the backend can prompt-cache i
 
 The template, and the fingerprint described above, are in `memclaw/instructions.py`.
 
-Until December 2026 the rules lived in AGENTS.md, which is copied once at setup, so old installs kept old tool names. On startup, an AGENTS.md that starts with one of those shipped defaults, unedited, is slimmed to today's default; anything appended after it (your instructions) is kept. An edited file is left alone.
+Until December 2026 the rules lived in AGENTS.md, which is copied once at setup, so old installs kept old tool names. On startup Memclaw takes them out once:
+
+- An AGENTS.md that starts with one of those shipped defaults, unedited, is slimmed to today's default; anything appended after it (your instructions) is kept.
+- In an edited file, a section (a `## ` heading up to the next one) is removed only when all of it is still exactly as Memclaw shipped it. A section you changed or added to is kept whole, heading included; so are the title, the persona and `## User instructions`.
+
+The file from before goes to `.history/`. If the file can't be read or written, it is left as it was and a warning is logged.
 
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 

@@ -11,6 +11,8 @@ import hashlib
 import importlib.resources
 import os
 import re
+import shutil
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -37,8 +39,8 @@ _SHIPPED_AGENT_FILES: tuple[tuple[int, str], ...] = (
 
 # Every paragraph of those shipped files that held Memclaw's own rules (not
 # the title, persona or "User instructions" heading), by the first 16 hex
-# digits of its sha256. In a file the user edited, these exact paragraphs
-# are removed and everything else is kept; a reworded one stays.
+# digits of its sha256. In a file the user edited, a section made only of
+# these paragraphs is removed; a section with any other text is kept whole.
 _SHIPPED_RULE_PARAGRAPHS: frozenset[str] = frozenset({
     "7a252696b8ac8e6c",  # 6d45a7e ## Capabilities
     "12f781818c9502de",  # 6d45a7e 1. **Store**: When the user shares information w
@@ -79,8 +81,8 @@ def default_agent_file() -> str:
 def ensure_agent_file(path: Path) -> None:
     """Create AGENTS.md from the default, or take Memclaw's old rules out of
     it: an unedited old default at its top becomes today's default, and in an
-    edited file only the exact paragraphs Memclaw shipped are removed. What
-    the user wrote stays; a copy from before goes to .history/."""
+    edited file only the sections that are still exactly as shipped are
+    removed. What the user wrote stays; a copy from before goes to .history/."""
     if not path.exists():
         path.write_text(default_agent_file(), encoding="utf-8")
         return
@@ -93,12 +95,12 @@ def ensure_agent_file(path: Path) -> None:
     upgraded, removed = _without_old_rules(text)
     if upgraded == text:
         return
-    _save_history(path, text)
-    # Write beside it, then swap: the user's instructions exist nowhere
-    # else, so a crash mid-write must not lose them.
-    tmp = path.with_suffix(".md.tmp")
-    tmp.write_text(upgraded, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        _save_history(path, text)
+        _replace(path, upgraded)
+    except OSError as exc:
+        logger.warning("AGENTS.md could not be updated, so it was left as it was: {exc}", exc=exc)
+        return
     logger.info(
         "AGENTS.md: removed Memclaw's old rules ({removed}); they come with the app now. "
         "Your own instructions are kept; the previous file is in {dir}/",
@@ -107,21 +109,45 @@ def ensure_agent_file(path: Path) -> None:
 
 
 def _without_old_rules(text: str) -> tuple[str, str]:
-    """*text* without Memclaw's old rules, and a short note of what went."""
+    """*text* without Memclaw's old rules, and a short note of what went.
+
+    A whole old default at the top is swapped for today's. Otherwise a
+    section (a "## " heading up to the next one) goes only when every
+    paragraph in it is one Memclaw shipped: one the user changed, or added
+    to, stays whole, so no text is left without its heading."""
     for length, digest in _SHIPPED_AGENT_FILES:
         if hashlib.sha256(text[:length].encode()).hexdigest() == digest:
             return default_agent_file() + text[length:], "the whole old default"
-    paragraphs = re.split(r"\n[ \t]*\n", text)
-    kept: list[str] = []
-    gone: list[str] = []
-    for paragraph in paragraphs:
-        digest = hashlib.sha256(paragraph.strip().encode()).hexdigest()[:16]
-        (gone if digest in _SHIPPED_RULE_PARAGRAPHS else kept).append(paragraph)
-    if not gone:
+    sections = re.split(r"\n(?=## )", text)
+    kept = [s for s in sections if not _is_shipped_section(s)]
+    if len(kept) == len(sections):
         return text, ""
-    headings = [p.strip() for p in gone if p.strip().startswith("## ")]
-    note = f"{len(gone)} paragraph(s)" + (f": {', '.join(headings)}" if headings else "")
-    return "\n\n".join(kept).rstrip("\n") + "\n", note
+    gone = [s.splitlines()[0] for s in sections if _is_shipped_section(s)]
+    return "\n".join(kept).rstrip("\n") + "\n", ", ".join(gone)
+
+
+def _is_shipped_section(section: str) -> bool:
+    if not section.startswith("## "):
+        return False  # the title and persona, before the first section
+    paragraphs = [p.strip() for p in re.split(r"\n[ \t]*\n", section) if p.strip()]
+    return all(
+        hashlib.sha256(p.encode()).hexdigest()[:16] in _SHIPPED_RULE_PARAGRAPHS
+        for p in paragraphs
+    )
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write beside *path*, then swap: the user's instructions exist nowhere
+    else, so a crash or a full disk mid-write must not lose them."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _save_history(path: Path, text: str) -> None:

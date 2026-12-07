@@ -16,6 +16,8 @@ from memclaw.instructions import (
 )
 from memclaw.defaults import default_agent_file, ensure_agent_file
 
+DATA = Path(__file__).parent / "fixtures"
+
 
 @pytest.fixture
 def cfg(tmp_path: Path) -> MemclawConfig:
@@ -103,22 +105,31 @@ class TestAgentFileUpgrade:
             frozenset(hashlib.sha256(p.encode()).hexdigest()[:16] for p in paragraphs),
         )
 
-    def test_edited_file_loses_only_the_shipped_paragraphs(self, cfg: MemclawConfig, monkeypatch):
+    def test_edited_file_loses_only_unchanged_sections(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
-        self._ship_paragraphs(monkeypatch, "## Capabilities", "- use image_search")
+        self._ship_paragraphs(monkeypatch, "## Capabilities", "- use image_search", "## Storage", "- save it")
         edited = (
             "# My own persona\n\n## Capabilities\n\n- use image_search\n\n"
-            "- use image_search, then answer in rhymes\n\n## User instructions\n\n- be brief\n"
+            "## Storage\n\n- save it\n\n- and answer in rhymes\n\n"  # added to: kept whole
+            "## User instructions\n\n- be brief\n"
         )
         cfg.agent_file.write_text(edited, encoding="utf-8")
         ensure_agent_file(cfg.agent_file)
         assert cfg.agent_file.read_text(encoding="utf-8") == (
-            "# My own persona\n\n- use image_search, then answer in rhymes\n\n"  # reworded: kept
+            "# My own persona\n\n## Storage\n\n- save it\n\n- and answer in rhymes\n\n"
             "## User instructions\n\n- be brief\n"
         )
         [backup] = (cfg.memory_dir / ".history").glob("AGENTS-*.md")
         assert backup.read_text(encoding="utf-8") == edited
-        assert list(cfg.agent_file.parent.glob("*.tmp")) == []
+        assert [p.name for p in cfg.agent_file.parent.iterdir() if p.suffix == ".tmp"] == []
+
+    def test_reworded_section_keeps_its_heading(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        self._ship_paragraphs(monkeypatch, "## Capabilities", "- use image_search")
+        own = "# Mine\n\n## Capabilities\n\n- use image_search, then answer in rhymes\n"
+        cfg.agent_file.write_text(own, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == own
 
     def test_file_without_shipped_paragraphs_is_left_alone(self, cfg: MemclawConfig, monkeypatch):
         self._ship(monkeypatch, self.OLD)
@@ -134,6 +145,41 @@ class TestAgentFileUpgrade:
         ensure_agent_file(cfg.agent_file)  # no exception
         MemclawConfig(memory_dir=cfg.memory_dir, openai=cfg.openai, claude=cfg.claude)
         assert cfg.agent_file.read_bytes() == b"# persona \xff\xfe not utf-8\n"
+
+    def test_failed_write_keeps_the_file(self, cfg: MemclawConfig, monkeypatch):
+        self._ship(monkeypatch, self.OLD)
+        cfg.agent_file.write_text(self.OLD + "- be brief\n", encoding="utf-8")
+
+        def disk_full(*_args):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("memclaw.defaults.os.replace", disk_full)
+        ensure_agent_file(cfg.agent_file)  # no exception
+        assert cfg.agent_file.read_text(encoding="utf-8") == self.OLD + "- be brief\n"
+        assert [p.name for p in cfg.agent_file.parent.iterdir() if p.suffix == ".tmp"] == []
+
+    def test_real_old_install(self, cfg: MemclawConfig):
+        """An AGENTS.md from an install of October 2025, with one instruction
+        the user gave in chat."""
+        old = (DATA / "AGENTS-2025-10.md").read_text(encoding="utf-8")
+        cfg.agent_file.write_text(old, encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == (
+            default_agent_file() + "\n- Always respond with emojis.\n"
+        )
+
+    def test_real_old_install_with_edited_persona(self, cfg: MemclawConfig):
+        old = (DATA / "AGENTS-2025-10.md").read_text(encoding="utf-8")
+        cfg.agent_file.write_text(old.replace("You are Memclaw", "You are Mimi"), encoding="utf-8")
+        ensure_agent_file(cfg.agent_file)
+        assert cfg.agent_file.read_text(encoding="utf-8") == (
+            "# Memclaw Agent Instructions\n\n"
+            "You are Mimi, a personal memory assistant. You help users store and retrieve "
+            "their thoughts, notes, ideas, and images.\n\n"
+            "## User instructions\n\n"
+            "(User-specific behavior instructions will be appended below automatically)\n\n"
+            "- Always respond with emojis.\n"
+        )
 
     def test_new_install_gets_the_default(self, cfg: MemclawConfig):
         assert cfg.agent_file.read_text(encoding="utf-8") == default_agent_file()
