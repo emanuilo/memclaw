@@ -129,7 +129,8 @@ jobs:
             - Review it, and write the comment, exactly as .claude-review/rules/REVIEW.md
               says.
 
-            Your final message must be only the comment's markdown, nothing else.
+            Your final message must be only the comment's markdown, nothing else:
+            no preamble, starting with the comment's first line as REVIEW.md says.
             You can't write files or post to GitHub; the workflow posts your answer.
           claude_args: |
             --model claude-opus-5-5
