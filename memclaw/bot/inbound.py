@@ -25,7 +25,7 @@ from loguru import logger
 from ..agent import MemclawAgent
 from ..backends.base import ProgressCallback
 from ..config import MemclawConfig
-from ..memory import PdfMeta
+from ..memory import PdfMeta, StoredMedia
 from ..openai_client import OpenAIClient
 from ..reminders import ReminderScheduler
 from .links import LinkProcessor
@@ -61,6 +61,14 @@ class PdfIntake:
 
 
 SendText = Callable[[str, str], Awaitable[None]]  # (chat id, text)
+
+
+def _merge_captions(old: str, new: str) -> str:
+    """*old* with *new* added on its own line, unless *new* is empty or
+    already one of its lines."""
+    if not new or new in old.splitlines():
+        return old
+    return f"{old}\n{new}" if old else new
 
 
 def is_allowed(who: object, allowlist: Collection) -> bool:
@@ -170,9 +178,11 @@ class Inbound:
         stored; the extracted text is left for the agent."""
         index = self.agent.index
         content_hash = hashlib.sha256(data).hexdigest()
-        existing = index.find_media(self.platform, "pdf", content_hash)
+        # The only check for a file sent before: it also stops a second copy on disk.
+        existing = index.media.find(self.platform, "pdf", content_hash)
         if existing is not None:
-            return existing
+            await self._add_caption(existing, result, caption)
+            return existing.id
         saved: Path | None = None
         try:
             if media_ref is None:
@@ -180,7 +190,7 @@ class Inbound:
                     raise ValueError("accept_pdf needs media_ref or media_dir")
                 saved = save_media(media_dir, data, ".pdf")
                 media_ref = str(saved)
-            return await index.store_media(
+            return await index.media.store(
                 self.platform, media_ref,
                 registry_description(filename, result.text, caption, result.error),
                 caption or None, PdfMeta(filename, content_hash),
@@ -190,6 +200,21 @@ class Inbound:
             if saved is not None:
                 saved.unlink(missing_ok=True)
             return None
+
+    async def _add_caption(self, stored: StoredMedia, result: PdfText, caption: str) -> None:
+        """A file sent again with a new caption keeps its row, and the new
+        caption joins the old one, so a search for either finds it. If that
+        fails (logged), the file is still kept under its old caption."""
+        merged = _merge_captions(stored.caption, caption)
+        if merged == stored.caption:
+            return
+        try:
+            await self.agent.index.media.recaption(
+                stored.id, merged,
+                registry_description(stored.filename, result.text, merged, result.error),
+            )
+        except Exception as exc:
+            logger.exception("PDF caption update failed: {exc}", exc=exc)
 
     async def pdf_prompt(
         self,

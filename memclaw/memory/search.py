@@ -60,7 +60,7 @@ class HybridSearch:
         """Search stored photos and PDFs by semantic similarity, optionally
         only those saved on *platform*."""
         query_embedding = await self.index.get_embedding(query)
-        return self.index.search_media(query_embedding, limit=limit, platform=platform)
+        return self.index.media.search(query_embedding, limit=limit, platform=platform)
 
     async def search(
         self, query: str, limit: int = 10, file_filter: str | None = None

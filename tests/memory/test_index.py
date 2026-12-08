@@ -201,28 +201,38 @@ class TestIndexScope:
 
     @pytest.mark.asyncio
     async def test_stats_count_images_from_every_platform(self, idx: MemoryIndex):
-        await idx.store_media("whatsapp", "wa-1", "a cat")
-        await idx.store_media("telegram", "tg-1", "a dog")
+        await idx.media.store("whatsapp", "wa-1", "a cat")
+        await idx.media.store("telegram", "tg-1", "a dog")
         assert idx.get_stats()["images"] == 2
 
     @pytest.mark.asyncio
     async def test_photos_and_pdfs_share_one_store(self, idx: MemoryIndex):
-        image_id = await idx.store_media("telegram", "tg-1", "a cat")
-        pdf_id = await idx.store_media(
+        image_id = await idx.media.store("telegram", "tg-1", "a cat")
+        pdf_id = await idx.media.store(
             "telegram", "tg-pdf", "PDF: the lease", None, PdfMeta("lease.pdf", "abc"),
         )
-        # Telegram gives a re-sent file a new file_id; the bytes are the same.
-        again = await idx.store_media(
-            "telegram", "tg-pdf-2", "PDF: the lease again", None, PdfMeta("lease.pdf", "abc"),
-        )
-        assert again == pdf_id  # the same file is not stored twice
-        assert idx.find_media("telegram", "pdf", "abc") == pdf_id
-        assert idx.find_media("slack", "pdf", "abc") is None
+        assert idx.media.find("telegram", "pdf", "abc") == (pdf_id, "", "lease.pdf")
+        assert idx.media.find("slack", "pdf", "abc") is None
         assert (idx.get_stats()["images"], idx.get_stats()["pdfs"]) == (1, 1)
-        found = idx.search_media(await idx.get_embedding("lease"))
+        found = idx.media.search(await idx.get_embedding("lease"))
         assert {(item["id"], item["kind"]) for item in found} == {(image_id, "image"), (pdf_id, "pdf")}
-        [pdf] = idx.get_media([pdf_id], platform="telegram")
+        [pdf] = idx.media.get([pdf_id], platform="telegram")
         assert (pdf["media_ref"], pdf["filename"], pdf["kind"]) == ("tg-pdf", "lease.pdf", "pdf")
+
+
+    @pytest.mark.asyncio
+    async def test_recaption_updates_caption_text_and_search(self, idx: MemoryIndex):
+        pdf_id = await idx.media.store(
+            "slack", "/m/a.pdf", "PDF: a.pdf\nCaption: tax", "tax", PdfMeta("a.pdf", "h"),
+        )
+        await idx.media.store("slack", "/m/cat.jpg", "a cat on a sofa")
+        query = await idx.get_embedding("insurance")
+        assert all(hit["score"] < 0.01 for hit in idx.media.search(query))  # nothing matches yet
+        await idx.media.recaption(pdf_id, "tax\ninsurance", "PDF: a.pdf\nCaption: tax\ninsurance")
+        [row] = idx.media.get([pdf_id])
+        assert (row["caption"], row["description"]) == ("tax\ninsurance", "PDF: a.pdf\nCaption: tax\ninsurance")
+        top = idx.media.search(query)[0]
+        assert top["id"] == pdf_id and top["score"] > 0.1
 
 
 class TestMediaMigration:
@@ -244,7 +254,7 @@ class TestMediaMigration:
         index = MemoryIndex(cfg)
         tables = {row[0] for row in index.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "platform_images" not in tables
-        [row] = index.get_media([7])
+        [row] = index.media.get([7])
         assert (row["platform"], row["media_ref"], row["caption"], row["kind"]) == (
             "whatsapp", "/m/a.jpg", "Tom", "image",
         )

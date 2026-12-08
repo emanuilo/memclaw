@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from pypdf import PdfReader, PdfWriter
@@ -150,3 +151,27 @@ def test_pdf_size_error():
     assert inbound.pdf_size_error(None) is None
     assert inbound.pdf_size_error(MAX_PDF_BYTES) is None
     assert inbound.pdf_size_error(MAX_PDF_BYTES + 1) == PDF_TOO_LARGE
+
+
+@pytest.mark.asyncio
+async def test_resent_pdf_is_found_by_its_new_caption(index, tmp_path):
+    """Send a PDF, send it again with a new caption: one stored file, and a
+    search for the new caption finds it (real index, offline embeddings)."""
+    inbound = Inbound.__new__(Inbound)
+    inbound.platform = "slack"
+    inbound.agent = SimpleNamespace(index=index)
+    inbound._link_notes = _no_links
+    await index.media.store("slack", "/m/cat.jpg", "a cat asleep on the sofa")
+    pdf = make_text_pdf("Rental agreement between the parties")
+
+    first = await inbound.accept_pdf(pdf, filename="lease.pdf", caption="my lease", media_dir=tmp_path)
+    query = await index.get_embedding("Belgrade flat")
+    assert all(hit["kind"] != "pdf" or hit["score"] < 0.01 for hit in index.media.search(query))
+
+    second = await inbound.accept_pdf(
+        pdf, filename="lease.pdf", caption="Belgrade flat", media_dir=tmp_path,
+    )
+    assert first.prompt and second.prompt and "(pdf id 2)" in second.prompt
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+    top = index.media.search(query)[0]
+    assert (top["id"], top["kind"], top["caption"]) == (2, "pdf", "my lease\nBelgrade flat")

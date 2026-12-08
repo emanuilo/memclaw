@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from memclaw.config import MemclawConfig, OpenAISettings, SlackSettings, TelegramSettings
+from memclaw.memory import StoredMedia
 from memclaw.reminders import ReminderScheduler
 from tests.bot.test_pdf import make_blank_pdf, make_encrypted_pdf, make_text_pdf
 
@@ -85,17 +86,25 @@ def install_openai(monkeypatch, fake):
 
 
 class FakeMediaIndex:
+    """The agent's index, as far as PDFs need it: `index.media`."""
+
     def __init__(self):
         self.rows: list[dict] = []
         self.fail = False
+        self.media = self
 
-    def find_media(self, platform, kind, content_hash):
+    def find(self, platform, kind, content_hash):
         for i, row in enumerate(self.rows, 1):
             if (row["platform"], row["kind"], row["content_hash"]) == (platform, kind, content_hash):
-                return i
+                return StoredMedia(i, row["caption"] or "", row["filename"])
         return None
 
-    async def store_media(self, platform, media_ref, description, caption=None, pdf=None):
+    async def recaption(self, media_id, caption, description):
+        if self.fail:
+            raise RuntimeError("embedding API down")
+        self.rows[media_id - 1].update(caption=caption, description=description)
+
+    async def store(self, platform, media_ref, description, caption=None, pdf=None):
         kind, filename, content_hash = "pdf", pdf.filename, pdf.content_hash
         if self.fail:
             raise RuntimeError("embedding API down")
@@ -710,6 +719,25 @@ async def test_resent_pdf_is_kept_once(chat):
     assert "(pdf id 1)" in chat.agent.calls[1]["prompt"]
     if chat.name != "telegram":
         assert len(_kept_pdfs(chat)) == 1
+
+
+async def test_resent_pdf_with_a_new_caption_keeps_both(chat):
+    await chat.pdf(caption="my lease")
+    await chat.pdf(caption="ends May 2027")
+    await chat.pdf(caption="my lease")  # a caption it already has changes nothing
+    [row] = chat.agent.index.rows
+    assert row["caption"] == "my lease\nends May 2027"
+    assert row["description"].startswith("PDF: lease.pdf\nCaption: my lease\nends May 2027\n")
+    assert "Caption: ends May 2027" in chat.agent.calls[1]["prompt"]
+
+
+async def test_resent_pdf_keeps_its_old_caption_when_the_update_fails(chat):
+    await chat.pdf(caption="my lease")
+    chat.agent.index.fail = True
+    await chat.pdf(caption="ends May 2027")
+    [row] = chat.agent.index.rows
+    assert row["caption"] == "my lease"
+    assert "(pdf id 1)" in chat.agent.calls[1]["prompt"]
 
 
 async def test_pdf_kept_nowhere_when_registration_fails(chat):

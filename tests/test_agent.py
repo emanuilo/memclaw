@@ -660,8 +660,8 @@ class TestImageSearchPlatform:
     @pytest.mark.asyncio
     async def test_only_this_platforms_images_are_returned(self, cfg: MemclawConfig, fake_backend: FakeBackend):
         agent = _make_agent(cfg, fake_backend, platform="telegram")
-        await agent.index.store_media("whatsapp", "wa-1", "sprint planning whiteboard")
-        await agent.index.store_media("telegram", "tg-1", "sprint planning whiteboard")
+        await agent.index.media.store("whatsapp", "wa-1", "sprint planning whiteboard")
+        await agent.index.media.store("telegram", "tg-1", "sprint planning whiteboard")
         out = await agent._tools.execute("media_search", {"query": "sprint planning whiteboard"})
         assert "id 2 " in out and "id 1 " not in out
         assert agent._found_images == []  # searching sends nothing
@@ -673,8 +673,8 @@ class TestImageSearchPlatform:
     @pytest.mark.asyncio
     async def test_an_image_is_sent_once_per_reply(self, cfg: MemclawConfig, fake_backend: FakeBackend):
         agent = _make_agent(cfg, fake_backend, platform="telegram")
-        await agent.index.store_media("telegram", "tg-passport", "passport")
-        await agent.index.store_media("telegram", "tg-id", "ID card printout")
+        await agent.index.media.store("telegram", "tg-passport", "passport")
+        await agent.index.media.store("telegram", "tg-id", "ID card printout")
         await agent._tools.execute("media_send", {"ids": [1, 1]})
         await agent._tools.execute("media_send", {"ids": [1, 2]})  # e.g. after a second search
         assert [img["media_ref"] for img in agent._found_images] == ["tg-passport", "tg-id"]

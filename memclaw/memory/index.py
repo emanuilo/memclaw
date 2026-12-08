@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from loguru import logger
 
 from .chunking import Chunk, chunk_text
+from .media import MediaStore
 from ..config import MemclawConfig
 from ..openai_client import OpenAIClient
 
@@ -149,31 +149,6 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
-@dataclass(frozen=True)
-class PdfMeta:
-    """A PDF's name, and its bytes' hash so a re-sent file is stored once."""
-
-    filename: str
-    content_hash: str
-
-
-def _media_dict(row: tuple, score: float | None = None) -> dict:
-    """(id, platform, media_ref, description, caption, created_at, kind, filename, ...)
-    as the dict the bots send photos and PDFs from."""
-    return {
-        "id": row[0],
-        "platform": row[1],
-        "media_ref": row[2],
-        "file_id": row[2],  # backward compat alias
-        "description": row[3],
-        "caption": row[4],
-        "created_at": row[5],
-        "kind": row[6],
-        "filename": row[7],
-        "score": score,
-    }
-
-
 class MemoryIndex:
     """SQLite-based index with FTS5 keyword search and numpy vector search.
 
@@ -185,6 +160,9 @@ class MemoryIndex:
         self.config = config
         self._openai: OpenAIClient | None = None
         self._init_db()
+        # Photos and PDFs kept from chat, in this database's `media` table.
+        # Looked up per call, so they always embed the way the index does.
+        self.media = MediaStore(self.db, lambda text: self.get_embedding(text))
 
     def _init_db(self):
         self.db = sqlite3.connect(str(self.config.db_path))
@@ -384,52 +362,6 @@ class MemoryIndex:
         return Chunk(*row) if row else None
 
     # ------------------------------------------------------------------
-    # Media: photos and PDFs received in chat
-    # ------------------------------------------------------------------
-
-    async def store_media(
-        self, platform: str, media_ref: str, description: str, caption: str | None = None,
-        pdf: PdfMeta | None = None,
-    ) -> int:
-        """Store a photo (or, with *pdf*, a PDF) reference and return its id.
-        A PDF whose bytes are already stored on *platform* keeps its id."""
-        if pdf is not None:
-            existing = self.find_media(platform, "pdf", pdf.content_hash)
-            if existing is not None:
-                return existing
-        embedding = await self.get_embedding(description)
-        cursor = self.db.execute(
-            "INSERT INTO media "
-            "(platform, media_ref, description, caption, embedding, kind, filename, content_hash) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (platform, media_ref, description, caption, self.serialize_embedding(embedding),
-             "pdf" if pdf else "image", pdf and pdf.filename, pdf and pdf.content_hash),
-        )
-        self.db.commit()
-        if cursor.lastrowid is None:
-            raise RuntimeError("media insert did not return an id")
-        return cursor.lastrowid
-
-    def find_media(self, platform: str, kind: str, content_hash: str) -> int | None:
-        """The id of a stored file with these bytes (by hash), if any."""
-        row = self.db.execute(
-            "SELECT id FROM media WHERE platform = ? AND kind = ? AND content_hash = ? "
-            "ORDER BY id LIMIT 1",
-            (platform, kind, content_hash),
-        ).fetchone()
-        return None if row is None else int(row[0])
-
-    def search_media(
-        self, query_embedding: np.ndarray, limit: int = 5, platform: str | None = None,
-    ) -> list[dict]:
-        """Vector search over stored photos and PDFs, optionally one platform."""
-        return _search_media(self, query_embedding, limit, platform)
-
-    def get_media(self, ids: list[int], platform: str | None = None) -> list[dict]:
-        """Stored photos and PDFs by id, in order. Other platforms' are left out."""
-        return _get_media(self, ids, platform)
-
-    # ------------------------------------------------------------------
     # Stats
     # ------------------------------------------------------------------
 
@@ -455,36 +387,3 @@ class MemoryIndex:
     def close(self):
         self.db.close()
 
-
-def _search_media(
-    index: MemoryIndex, query_embedding: np.ndarray, limit: int, platform: str | None,
-) -> list[dict]:
-    rows = index.db.execute(
-        "SELECT id, platform, media_ref, description, caption, created_at, "
-        "kind, filename, embedding FROM media "
-        "WHERE embedding IS NOT NULL AND (? IS NULL OR platform = ?)",
-        (platform, platform),
-    ).fetchall()
-    results = []
-    for row in rows:
-        stored = index.deserialize_embedding(row[8])
-        similarity = float(
-            np.dot(query_embedding, stored)
-            / (np.linalg.norm(query_embedding) * np.linalg.norm(stored) + 1e-8)
-        )
-        results.append(_media_dict(row, score=similarity))
-    results.sort(key=lambda item: item["score"], reverse=True)
-    return results[:limit]
-
-
-def _get_media(index: MemoryIndex, ids: list[int], platform: str | None) -> list[dict]:
-    found = {}
-    for media_id in ids:
-        row = index.db.execute(
-            "SELECT id, platform, media_ref, description, caption, created_at, "
-            "kind, filename FROM media WHERE id = ? AND (? IS NULL OR platform = ?)",
-            (media_id, platform, platform),
-        ).fetchone()
-        if row is not None:
-            found[row[0]] = _media_dict(row)
-    return list(found.values())

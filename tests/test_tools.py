@@ -17,7 +17,7 @@ def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", foun
     store.save.return_value = config.memory_dir / "memory" / "2026-01-01.md"
     index = MagicMock()
     index.index_file = AsyncMock()
-    index.store_media = AsyncMock()
+    index.media.store = AsyncMock()
     search = MagicMock()
     search.search = AsyncMock(return_value=[])
     search.search_media = AsyncMock(return_value=[])
@@ -99,7 +99,7 @@ class TestImageTools:
             "image_save", {"description": "A cat " * 30, "media_ref": "f1", "caption": "Tom"},
         )
         assert out == f"Image saved: {('A cat ' * 30)[:100]}"
-        index.store_media.assert_awaited_once_with(
+        index.media.store.assert_awaited_once_with(
             platform="local", media_ref="f1",
             description=f"Image: {'A cat ' * 30} Caption: Tom", caption="Tom",
         )
@@ -129,16 +129,16 @@ class TestImageTools:
     async def test_image_send(self, config):
         found: list[dict] = [{"id": 1}]
         executor, _, index, _ = _executor(config, found_images=found)
-        index.get_media.return_value = [{"id": 1}, {"id": 2}]
+        index.media.get.return_value = [{"id": 1}, {"id": 2}]
         out = await executor.execute("media_send", {"ids": ["1", 2, 5, 4]})
-        index.get_media.assert_called_once_with([1, 2, 5, 4], platform="telegram")
+        index.media.get.assert_called_once_with([1, 2, 5, 4], platform="telegram")
         assert out == "Sending 2 file(s) with your reply. No stored file with id 4, 5."
         assert found == [{"id": 1}, {"id": 2}]
 
     @pytest.mark.asyncio
     async def test_image_send_nothing(self, config):
         executor, _, index, _ = _executor(config)
-        index.get_media.return_value = []
+        index.media.get.return_value = []
         assert await executor.execute("media_send", {}) == "Nothing to send."
 
 

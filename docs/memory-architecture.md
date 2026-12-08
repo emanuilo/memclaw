@@ -272,7 +272,8 @@ All of the above is the `memclaw/memory/` package. Other code imports what its `
 |---|---|
 | `notes.py` | `MemoryStore`: appends entries to the daily files, lists the notes |
 | `chunking.py` | Splits a note into chunks (per entry, at headings, by size) |
-| `index.py` | `MemoryIndex`: the SQLite database (chunks, embeddings and their cache, the FTS5 index, the image registry). The only code here that runs SQL |
+| `index.py` | `MemoryIndex`: the SQLite database (chunks, embeddings and their cache, the FTS5 index). With `media.py`, the only code here that runs SQL |
+| `media.py` | `MediaStore` (`index.media`): the photos and PDFs kept from chat, in the index's `media` table. A file sent again keeps its row; a new caption is added to it and re-embedded |
 | `search.py` | `HybridSearch`: the search pipeline (merge, decay, MMR). It reads the index through `MemoryIndex` methods |
 | `consolidation.py`, `refs.py` | `Consolidator`: writes MEMORY.md and checks its references |
 | `vault.py` | `MemoryVault`: the notes and the index opened together, one method per one-off command (`memclaw save`, `search`, `index`, `consolidate`, `status`) |

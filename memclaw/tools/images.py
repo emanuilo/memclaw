@@ -43,7 +43,7 @@ async def image_save(ctx: ToolContext, args: dict) -> str:
         combined += f" Caption: {caption}"
     # Register the image first: it needs an embedding, and if that fails
     # nothing has been written yet, so a retry doesn't save the note twice.
-    await ctx.index.store_media(
+    await ctx.index.media.store(
         platform=platform,
         media_ref=media_ref,
         description=combined,

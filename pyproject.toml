@@ -117,7 +117,7 @@ fan_out = 8
 # Outside systems should be reached through one module each. Existing direct
 # uses are in the baseline; new ones fail.
 "openai" = { msg = "Only memclaw/openai_client.py imports the OpenAI SDK. Call OpenAIClient (embed, transcribe, chat), or add the call there.", allowed = ["memclaw/openai_client.py"] }
-"sqlite3" = { msg = "Only the storage modules (memclaw/memory/index.py for the search index, memclaw/reminders.py) open SQLite; call their methods instead, or add the query there.", allowed = ["memclaw/memory/index.py", "memclaw/reminders.py"] }
+"sqlite3" = { msg = "Only the storage modules (memclaw/memory/index.py for the search index, memclaw/memory/media.py for its photos and PDFs, memclaw/reminders.py) open SQLite; call their methods instead, or add the query there.", allowed = ["memclaw/memory/index.py", "memclaw/memory/media.py", "memclaw/reminders.py"] }
 # Settings come from memclaw/config.py only (config_modules above bans os.environ elsewhere); .env files too.
 "dotenv" = { msg = "Only memclaw/config.py loads .env files. Use its read_env_file / update_env_file / reload_env_file, or add a setting there and read it from MemclawConfig.", allowed = ["memclaw/config.py"] }
 
@@ -171,7 +171,7 @@ ignore_names = [
 "chat platforms" = { terms = ["telegram", "slack", "whatsapp"], home = "memclaw/bot/__init__.py" }
 "voice transcription" = { terms = ["whisper", "transcri"], home = "memclaw/bot/inbound.py" }
 "PDF attachments" = { terms = ["extract_pdf_text", "pdf_prompt", "accept_pdf"], home = "memclaw/bot/pdf.py" }
-"photos and PDFs kept from chat" = { terms = ["image_save", "media_search", "store_media"], home = "memclaw/memory/index.py" }
+"photos and PDFs kept from chat" = { terms = ["image_save", "media_search", "MediaStore"], home = "memclaw/memory/media.py" }
 "agent tools" = { terms = ["TOOL_DEFINITIONS", "ToolExecutor"], home = "memclaw/tools/catalog.py" }
 "conversations / sessions" = { terms = ["SessionStore", "session_key", "reset_session"], home = "memclaw/sessions.py" }
 "setup wizard" = { terms = ["run_setup", "wizard", "needs_setup"], home = "memclaw/setup/wizard.py" }
@@ -289,6 +289,7 @@ protected_modules = [
     "memclaw.memory.chunking",
     "memclaw.memory.consolidation",
     "memclaw.memory.index",
+    "memclaw.memory.media",
     "memclaw.memory.notes",
     "memclaw.memory.refs",
     "memclaw.memory.search",
@@ -309,8 +310,9 @@ layers = [
     # The Markdown notes; the SQLite index of them (the only SQLite user
     # here); the reference check consolidation runs.
     "notes | index | refs",
-    # Splitting a note into chunks, used by index.
-    "chunking",
+    # Splitting a note into chunks, used by index; the photos and PDFs kept
+    # from chat, in the index's database (index.media). Independent.
+    "chunking | media",
 ]
 # A new module inside memclaw.memory must be placed in a layer above.
 exhaustive = true

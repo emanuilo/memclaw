@@ -244,12 +244,12 @@ async def test_asking_for_the_passport_sends_only_the_passport(agent_vault):
         )
     agent = await _agent(agent_vault)
     try:
-        await agent.index.store_media(
+        await agent.index.media.store(
             "e2e", "passport-ref",
             "Image: Pasoš Republika Srbija — Emanuilo Jovanović. Broj pasoša: 015605261. "
             "Važi do: 02.04.2031. Caption: Pasoš Emanuilo Jovanović",
         )
-        await agent.index.store_media(
+        await agent.index.media.store(
             "e2e", "id-printout-ref",
             "Image: Electronic ID card reader printout for Emanuilo Jovanović: surname, "
             "name, date of birth, JMBG, residence, document number 010234030. "

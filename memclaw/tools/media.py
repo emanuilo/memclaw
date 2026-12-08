@@ -86,7 +86,7 @@ async def media_search(ctx: ToolContext, args: dict) -> str:
 
 async def media_send(ctx: ToolContext, args: dict) -> str:
     ids = [int(i) for i in args.get("ids") or []]
-    files = ctx.index.get_media(ids, platform=ctx.platform)
+    files = ctx.index.media.get(ids, platform=ctx.platform)
     queued = {item["id"] for item in ctx.found_images}
     new = [item for item in files if item["id"] not in queued]
     ctx.found_images.extend(new)
