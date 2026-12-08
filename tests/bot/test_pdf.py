@@ -6,7 +6,7 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from memclaw.bot.inbound import Inbound
@@ -87,6 +87,26 @@ def test_encrypted_file():
 
 def test_image_only_or_blank_pdf():
     assert extract_pdf_text(make_blank_pdf()).error == PDF_NO_TEXT
+
+
+def test_a_page_that_fails_is_skipped_not_the_file(monkeypatch):
+    """pypdf can raise on one page (a broken font); the other pages still count."""
+    writer = PdfWriter()
+    for text in ("first page", "second page"):
+        writer.append(PdfReader(BytesIO(make_text_pdf(text))))
+    buf = BytesIO()
+    writer.write(buf)
+    real = PageObject.extract_text
+
+    def flaky(page, *args, **kwargs):
+        text = real(page, *args, **kwargs)
+        if "first" in text:
+            raise KeyError("/Widths")
+        return text
+
+    monkeypatch.setattr(PageObject, "extract_text", flaky)
+    result = extract_pdf_text(buf.getvalue())
+    assert (result.error, result.text) == (None, "second page")
 
 
 def test_truncates_very_long_text(monkeypatch):

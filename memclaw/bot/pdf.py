@@ -134,7 +134,12 @@ def _unlock(reader: PdfReader) -> bool:
 
 
 def _page_text(reader: PdfReader) -> str:
+    """The text of every page that can be read. A page whose text can't be
+    extracted (a broken font, say) is skipped, not the whole file."""
     parts: list[str] = []
-    for page in reader.pages:
-        parts.append(page.extract_text() or "")
+    for number, page in enumerate(reader.pages, 1):
+        try:
+            parts.append(page.extract_text() or "")
+        except Exception as exc:
+            logger.exception("PDF page {n} text extraction failed: {exc}", n=number, exc=exc)
     return "\n".join(parts).strip()
