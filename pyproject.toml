@@ -43,7 +43,7 @@ dependencies = [
     "loguru>=0.7.0",
     "python-dotenv>=1.0.0",
     "neonize>=0.3.16",
-    "pypdf>=7.2.0",
+    "pypdf[crypto]>=7.2.0",
 ]
 
 [project.scripts]
