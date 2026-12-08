@@ -163,11 +163,8 @@ class WhatsAppBot:
         sender = ev.Info.MessageSource.Sender.User
         logger.info("WhatsApp image from {s}, caption={c!r}", s=mask_user_id(sender), c=caption)
 
-        try:
-            image_bytes = await cli.download_any(ev.Message)
-        except Exception as exc:
-            logger.exception("Failed to download WhatsApp image: {exc}", exc=exc)
-            await cli.reply_message("Sorry, I couldn't download that image.", ev)
+        image_bytes = await _download(cli, ev, "Sorry, I couldn't download that image.")
+        if image_bytes is None:
             return
 
         mime_type = img_msg.mimetype or "image/jpeg"
@@ -182,11 +179,8 @@ class WhatsAppBot:
         sender = ev.Info.MessageSource.Sender.User
         logger.info("WhatsApp voice/audio from {s}", s=mask_user_id(sender))
 
-        try:
-            audio_bytes = await cli.download_any(ev.Message)
-        except Exception as exc:
-            logger.exception("Failed to download WhatsApp audio: {exc}", exc=exc)
-            await cli.reply_message("Sorry, I couldn't download that audio message.", ev)
+        audio_bytes = await _download(cli, ev, "Sorry, I couldn't download that audio message.")
+        if audio_bytes is None:
             return
 
         mime_type = audio_msg.mimetype or "audio/ogg"
