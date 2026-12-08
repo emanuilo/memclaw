@@ -11,7 +11,8 @@ Then encode (frames/ and w1600/ are not kept in the repo):
   img2webp -loop 0 -sharp_yuv -kmin 5 -kmax 10 -d 33 -lossy -exact -q 75 -m 4 \
       w1600/*.png -o ../memclaw-demo.webp
 
-Without img2webp (libwebp's CLI), the same WebP comes from
+Without img2webp (libwebp's CLI), a close equivalent (no -sharp_yuv, PIL's
+Lanczos resize) comes from
 
   uv run --with webp python capture.py webp                        -> ../memclaw-demo.webp
 

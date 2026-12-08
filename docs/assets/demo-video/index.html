@@ -245,14 +245,14 @@ const MSGS = [
   { at: 8.6,  side: 'me',  html: `<img src="wb.jpg"><div class="cap">sprint planning board</div>`, photo: true },
   { at: 9.5,  side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Saved — sprint board: <b>To Do, Doing, Done</b> with sticky notes.` },
   { at: 10.4, side: 'me',  html: `<div class="doc"><div class="ic mono">PDF</div><div><div class="fn">apartment-lease.pdf</div><div class="sz mono">6 pages · 284 KB</div></div></div>` },
-  { at: 11.3, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Read 6 pages & saved: <b>apartment lease, signed June 2026</b>.` },
+  { at: 11.3, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Read & saved: <b>apartment lease, signed June 2026</b>.` },
   { at: 12.2, side: 'me',  html: `read later <span class="link">jepsen.io/consistency</span>` },
   { at: 13.1, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Summarized & saved: <b>a map of database consistency models</b>.` },
   { at: 14.3, side: 'mid', html: `<span class="divider mono">4 months later</span>` },
   { at: 14.9, side: 'me',  html: `where did Alex move again?` },
   { at: 15.9, side: 'bot', typing: 0.7, html: `<b>Berlin</b> — she took a role at Stripe.<span class="meta mono">from your note · 2026-06-12</span>` },
   { at: 16.8, side: 'me',  html: `how much notice do I give on the lease?` },
-  { at: 17.8, side: 'bot', typing: 0.7, html: `<b>Two months</b>, in writing.<span class="meta mono">from apartment-lease.pdf · page 4</span>` },
+  { at: 17.8, side: 'bot', typing: 0.7, html: `<b>Two months</b>, in writing.<span class="meta mono">from apartment-lease.pdf · saved 2026-06-12</span>` },
   { at: 18.7, side: 'me',  html: `send me the sprint whiteboard` },
   { at: 19.7, side: 'bot', typing: 0.7, html: `<img src="wb.jpg"><div class="cap">Here it is — saved on 2026-06-12.</div>`, photo: true },
   { at: 20.6, side: 'me',  html: `remind me tomorrow at 9 to call her` },
@@ -371,45 +371,42 @@ function render(t) {
 
   renderCopy(t);
 
-  // The scenes below are timed as written but play 0.9 s later, which made
-  // room for the PDF in the chat (so the dark scene starts at 22.2 s).
-  t -= 0.9;
-  // Dark scene (21.3 – 26.8), revealed by a growing circle
-  const darkR = seg(t, 21.2, 22.0, inOutCubic) * 1500;
+  // Dark scene (22.2 – 27.7), revealed by a growing circle
+  const darkR = seg(t, 22.1, 22.9, inOutCubic) * 1500;
   set($('dark'), { clipPath: `circle(${darkR}px at 640px 360px)` });
-  const dh = seg(t, 21.8, 22.5);
+  const dh = seg(t, 22.7, 23.4);
   set($('darkHead'), { opacity: dh, transform: `translateY(${(1 - dh) * 24}px)` });
-  [['dc1', 22.4], ['dc2', 23.0], ['dc3', 23.6]].forEach(([id, a]) => {
+  [['dc1', 23.3], ['dc2', 23.9], ['dc3', 24.5]].forEach(([id, a]) => {
     const p = seg(t, a, a + 0.6);
     set($(id), { opacity: p, transform: `translateY(${(1 - p) * 40}px)` });
   });
-  [['ar1', 'ah1', 22.8], ['ar2', 'ah2', 23.4]].forEach(([ar, ah, a]) => {
+  [['ar1', 'ah1', 23.7], ['ar2', 'ah2', 24.3]].forEach(([ar, ah, a]) => {
     const p = seg(t, a, a + 0.5);
     $(ar).style.width = (32 * p) + 'px';
     $(ah).style.opacity = seg(t, a + 0.35, a + 0.55);
   });
-  const df = seg(t, 24.4, 25.0);
+  const df = seg(t, 25.3, 25.9);
   set($('darkFoot'), { opacity: df, transform: `translateY(${(1 - df) * 12}px)` });
 
-  // Outro (26.7 – 30)
-  const outR = seg(t, 26.6, 27.4, inOutCubic) * 1500;
+  // Outro (27.5 – 30.9)
+  const outR = seg(t, 27.5, 28.3, inOutCubic) * 1500;
   set($('outroL'), { clipPath: `circle(${outR}px at 640px 360px)` });
-  const oc = seg(t, 27.0, 27.8, outBack);
-  set($('outroCrab'), { transform: `scale(${0.5 + 0.5 * oc}) rotate(${(1 - oc) * -15}deg)`, opacity: lin(t, 27.0, 27.3) });
-  const ow = seg(t, 27.2, 27.9);
+  const oc = seg(t, 27.9, 28.7, outBack);
+  set($('outroCrab'), { transform: `scale(${0.5 + 0.5 * oc}) rotate(${(1 - oc) * -15}deg)`, opacity: lin(t, 27.9, 28.2) });
+  const ow = seg(t, 28.1, 28.8);
   set($('outroWord'), { clipPath: `inset(0 ${(1 - ow) * 100}% 0 0)` });
-  const ot = seg(t, 27.6, 28.2);
+  const ot = seg(t, 28.5, 29.1);
   set($('outroTag'), { opacity: ot, transform: `translateY(${(1 - ot) * 12}px)` });
   document.querySelectorAll('.plat').forEach((el, i) => {
-    const p = seg(t, 27.9 + i * 0.12, 28.4 + i * 0.12, outBack);
+    const p = seg(t, 28.8 + i * 0.12, 29.3 + i * 0.12, outBack);
     set(el, { opacity: clamp(p), transform: `translateY(${(1 - p) * 20}px) scale(${0.85 + 0.15 * p})` });
   });
-  const ins = seg(t, 28.3, 28.7);
+  const ins = seg(t, 29.2, 29.6);
   set($('install'), { opacity: ins, transform: `translateY(${(1 - ins) * 14}px)` });
   const full = ' uv tool install memclaw';
-  $('cmd').textContent = full.slice(0, Math.round(lin(t, 28.6, 29.3) * full.length));
-  $('cur').style.opacity = (Math.floor(t * 2.5) % 2 === 0 || t < 29.3) ? 1 : 0;
-  const gh = seg(t, 29.2, 29.7);
+  $('cmd').textContent = full.slice(0, Math.round(lin(t, 29.5, 30.2) * full.length));
+  $('cur').style.opacity = (Math.floor(t * 2.5) % 2 === 0 || t < 30.2) ? 1 : 0;
+  const gh = seg(t, 30.1, 30.6);
   set($('gh'), { opacity: gh });
 }
 window.render = render;
