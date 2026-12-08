@@ -96,8 +96,11 @@ class FakeMediaIndex:
     def find(self, platform, kind, content_hash):
         for i, row in enumerate(self.rows, 1):
             if (row["platform"], row["kind"], row["content_hash"]) == (platform, kind, content_hash):
-                return StoredMedia(i, row["caption"] or "", row["filename"])
+                return StoredMedia(i, row["caption"] or "", row["filename"], row["media_ref"])
         return None
+
+    def relink(self, media_id, media_ref):
+        self.rows[media_id - 1]["media_ref"] = media_ref
 
     async def recaption(self, media_id, caption, description):
         if self.fail:
@@ -716,7 +719,11 @@ async def test_resent_pdf_is_kept_once(chat):
     await chat.pdf(caption="again")
     assert len(chat.agent.index.rows) == 1
     assert len(chat.agent.calls) == 2
-    assert "(pdf id 1)" in chat.agent.calls[1]["prompt"]
+    first, second = (call["prompt"] for call in chat.agent.calls)
+    assert "(pdf id 1)" in second
+    # The agent may have saved the text the first time: it checks first.
+    assert "NOT been saved yet" in first and "NOT been saved yet" not in second
+    assert "sent before" in second and "memory_search" in second
     if chat.name != "telegram":
         assert len(_kept_pdfs(chat)) == 1
 
@@ -738,6 +745,20 @@ async def test_resent_pdf_keeps_its_old_caption_when_the_update_fails(chat):
     [row] = chat.agent.index.rows
     assert row["caption"] == "my lease"
     assert "(pdf id 1)" in chat.agent.calls[1]["prompt"]
+
+
+async def test_resent_pdf_replaces_a_lost_copy(chat):
+    await chat.pdf()
+    [row] = chat.agent.index.rows
+    if chat.name == "telegram":
+        await chat.pdf()
+        assert row["media_ref"] == "PDF1"  # Telegram keeps the file itself
+        return
+    Path(row["media_ref"]).unlink()  # e.g. the media folder was cleaned up
+    await chat.pdf()
+    assert len(chat.agent.index.rows) == 1
+    assert Path(row["media_ref"]).read_bytes() == PDF_BYTES
+    assert _kept_pdfs(chat) == [Path(row["media_ref"])]
 
 
 async def test_pdf_kept_nowhere_when_registration_fails(chat):

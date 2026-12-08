@@ -211,13 +211,15 @@ class TestIndexScope:
         pdf_id = await idx.media.store(
             "telegram", "tg-pdf", "PDF: the lease", None, PdfMeta("lease.pdf", "abc"),
         )
-        assert idx.media.find("telegram", "pdf", "abc") == (pdf_id, "", "lease.pdf")
+        assert idx.media.find("telegram", "pdf", "abc") == (pdf_id, "", "lease.pdf", "tg-pdf")
         assert idx.media.find("slack", "pdf", "abc") is None
         assert (idx.get_stats()["images"], idx.get_stats()["pdfs"]) == (1, 1)
         found = idx.media.search(await idx.get_embedding("lease"))
         assert {(item["id"], item["kind"]) for item in found} == {(image_id, "image"), (pdf_id, "pdf")}
         [pdf] = idx.media.get([pdf_id], platform="telegram")
         assert (pdf["media_ref"], pdf["filename"], pdf["kind"]) == ("tg-pdf", "lease.pdf", "pdf")
+        idx.media.relink(pdf_id, "tg-pdf-2")
+        assert idx.media.get([pdf_id])[0]["media_ref"] == "tg-pdf-2"
 
 
     @pytest.mark.asyncio

@@ -148,13 +148,13 @@ class Inbound:
 
         The file is kept by *media_ref* when the platform already holds it
         (a Telegram file_id), or else written under *media_dir*. A file that
-        was received before (same bytes) keeps its first row and copy.
-        Oversized and corrupt files are not kept.
+        was received before (same bytes) keeps its first row and copy, and
+        the agent is told so. Oversized and corrupt files are not kept.
         """
         result = await asyncio.to_thread(extract_pdf_text, data)
         if is_hard_reject(result.error):
             return PdfIntake(reply=result.error)
-        pdf_id = await self._keep_pdf(
+        pdf_id, sent_before = await self._keep_pdf(
             data, result, filename=filename, caption=caption,
             media_ref=media_ref, media_dir=media_dir,
         )
@@ -166,23 +166,25 @@ class Inbound:
         text = unreadable_note(result.error) if result.error else result.text
         return PdfIntake(prompt=await self.pdf_prompt(
             text, filename=filename, caption=caption,
-            truncated=result.truncated, pdf_id=pdf_id,
+            truncated=result.truncated, pdf_id=pdf_id, sent_before=sent_before,
         ))
 
     async def _keep_pdf(
         self, data: bytes, result: PdfText, *, filename: str, caption: str,
         media_ref: str | None, media_dir: Path | None,
-    ) -> int | None:
-        """The PDF's id in the media registry, or None if it couldn't be
-        kept (logged). Only the file reference and a search description are
-        stored; the extracted text is left for the agent."""
+    ) -> tuple[int | None, bool]:
+        """The PDF's id in the media registry (None if it couldn't be kept,
+        logged), and whether it was received before. Only the file reference
+        and a search description are stored; the text is left for the agent."""
         index = self.agent.index
         content_hash = hashlib.sha256(data).hexdigest()
         # The only check for a file sent before: it also stops a second copy on disk.
         existing = index.media.find(self.platform, "pdf", content_hash)
         if existing is not None:
             await self._add_caption(existing, result, caption)
-            return existing.id
+            if media_dir is not None and not Path(existing.media_ref).exists():
+                await self._restore_copy(existing, data, media_dir)
+            return existing.id, True
         saved: Path | None = None
         try:
             if media_ref is None:
@@ -194,12 +196,24 @@ class Inbound:
                 self.platform, media_ref,
                 registry_description(filename, result.text, caption, result.error),
                 caption or None, PdfMeta(filename, content_hash),
-            )
+            ), False
         except Exception as exc:
             logger.exception("PDF registration failed: {exc}", exc=exc)
             if saved is not None:
                 saved.unlink(missing_ok=True)
-            return None
+            return None, False
+
+    async def _restore_copy(self, stored: StoredMedia, data: bytes, media_dir: Path) -> None:
+        """The kept copy of a file sent again is gone (deleted, or the media
+        folder moved): keep this one in its place, so it can be sent back."""
+        saved: Path | None = None
+        try:
+            saved = save_media(media_dir, data, ".pdf")
+            self.agent.index.media.relink(stored.id, str(saved))
+        except Exception as exc:
+            logger.exception("PDF copy could not be restored: {exc}", exc=exc)
+            if saved is not None:
+                saved.unlink(missing_ok=True)
 
     async def _add_caption(self, stored: StoredMedia, result: PdfText, caption: str) -> None:
         """A file sent again with a new caption keeps its row, and the new
@@ -224,6 +238,7 @@ class Inbound:
         caption: str = "",
         truncated: bool = False,
         pdf_id: int | None = None,
+        sent_before: bool = False,
     ) -> str:
         """Extracted PDF text for the agent. The file is already stored;
         the text is not, so the agent decides whether to save it. Only the
@@ -243,6 +258,8 @@ class Inbound:
             parts.append(f"Caption: {caption}")
         parts.append(text)
         parts.append(
+            "This same file was sent before, so its text may be saved already: "
+            "check with memory_search before you save it again." if sent_before else
             "This PDF text has NOT been saved yet. Save it if the content is worth remembering."
         )
         body = "\n".join(parts)

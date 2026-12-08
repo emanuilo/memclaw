@@ -29,6 +29,7 @@ class StoredMedia(NamedTuple):
     id: int
     caption: str
     filename: str
+    media_ref: str
 
 
 class MediaStore:
@@ -61,11 +62,16 @@ class MediaStore:
     def find(self, platform: str, kind: str, content_hash: str) -> StoredMedia | None:
         """The stored file with these bytes (by hash), if any."""
         row = self.db.execute(
-            "SELECT id, caption, filename FROM media "
+            "SELECT id, caption, filename, media_ref FROM media "
             "WHERE platform = ? AND kind = ? AND content_hash = ? ORDER BY id LIMIT 1",
             (platform, kind, content_hash),
         ).fetchone()
-        return None if row is None else StoredMedia(int(row[0]), row[1] or "", row[2] or "")
+        return None if row is None else StoredMedia(int(row[0]), row[1] or "", row[2] or "", row[3])
+
+    def relink(self, media_id: int, media_ref: str) -> None:
+        """Point a stored file at a new copy (its old one is gone)."""
+        self.db.execute("UPDATE media SET media_ref = ? WHERE id = ?", (media_ref, media_id))
+        self.db.commit()
 
     async def recaption(self, media_id: int, caption: str, description: str) -> None:
         """Give a stored file a new caption and search text, and re-embed it
