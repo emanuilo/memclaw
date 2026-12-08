@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import files, images, memory, reminders
+from . import files, images, media, memory, reminders
 from .context import Tool
 
-TOOLS: list[Tool] = [*memory.TOOLS, *images.TOOLS, *files.TOOLS, *reminders.TOOLS]
+TOOLS: list[Tool] = [
+    *memory.TOOLS, *images.TOOLS, *media.TOOLS, *files.TOOLS, *reminders.TOOLS,
+]
 
 # The JSON-schema definitions the backends hand to the LLM. The Cursor hook
 # policy and the backends' allow-lists are built from these names.

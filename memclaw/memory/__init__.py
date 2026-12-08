@@ -22,6 +22,7 @@ Other code imports from `memclaw.memory`, not from the modules inside.
 
 from .consolidation import Consolidator
 from .index import MemoryIndex
+from .media import PdfMeta, StoredMedia
 from .notes import MemoryStore
 from .search import HybridSearch, SearchResult
 from .vault import MemoryVault
@@ -32,5 +33,7 @@ __all__ = [
     "MemoryIndex",
     "MemoryStore",
     "MemoryVault",
+    "PdfMeta",
     "SearchResult",
+    "StoredMedia",
 ]

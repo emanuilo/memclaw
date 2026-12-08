@@ -3,8 +3,9 @@
 Each platform is one module here. The chat apps' (`telegram.py`,
 `slack.py`, `whatsapp.py`) only do that app's I/O: receive a message,
 download its media, send the reply. What happens in between (voice to text,
-link summaries, the prompt, the agent call, reminders) is shared, in
-`inbound.py`. `terminal.py` is the chat in the shell that runs `memclaw`.
+PDF text extraction, link summaries, the prompt, the agent call, reminders)
+is shared, in `inbound.py`. `terminal.py` is the chat in the shell that
+runs `memclaw`.
 
 Each platform module has a `run(config)` that starts it. The bare `memclaw`
 command and the setup wizard find the platforms in `PLATFORMS` below, so

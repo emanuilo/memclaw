@@ -1,5 +1,16 @@
 # Upgrading
 
+## PDFs in chat, and Memclaw's rules out of AGENTS.md (next release)
+
+No config changes are needed. What happens on the first start:
+
+- The photo registry table `platform_images` is renamed to `media` (photos and PDFs). Every row, id and file stays. This is one-way: an older Memclaw started on the same database won't see the stored photos (they're still in `media`).
+- Memclaw's own rules (its tools, what to save, the file limits) now come with the app, so `~/.memclaw/AGENTS.md` only holds your persona and standing instructions. The old rules are taken out of it once: an unedited old default becomes today's, and in a file you edited only the sections still exactly as shipped go. The previous file is kept in `~/.memclaw/.history/`, and a `.agents-rules-moved` marker stops it from happening again.
+- The agent's `image_search` / `image_send` tools are now `media_search` / `media_send` (they find and send photos and PDFs). `image_save` is unchanged. Old tool names left in your AGENTS.md are ignored in favour of the real tool list.
+- Each chat starts a fresh conversation once (the system prompt changed). Memories are not affected.
+
+In the library, `ToolContext.found_images` is now `found_media`, and `MemoryIndex.store_platform_image` / `search_platform_images` / `get_platform_images` are `index.media.store` / `.search` / `.get` (`MediaStore`).
+
 ## Library: grouped settings (next release)
 
 Nothing changes for the `memclaw` command or your `.env`. In the library, `MemclawConfig`'s settings moved into groups: `MemclawConfig(openai_api_key="k")` is now `MemclawConfig(openai=OpenAISettings(api_key="k"))`, and `config.slack_bot_token` is `config.slack.bot_token`, `config.mmr_lambda` is `config.memory.mmr_lambda`, and so on. `memory_dir`, `agent_backend` and `platform` stay where they were. See [Using Memclaw as a Library](library.md).
@@ -10,7 +21,7 @@ A custom agent backend's `run_turn` now takes `run_turn(request, tool_executor)`
 
 The Claude and Cursor backends are packages now: `ClaudeAgentBackend` and `CursorAgentBackend` import from `memclaw.backends` (or `memclaw.backends.claude` / `memclaw.backends.cursor`) as before. Their internal modules moved inside: `memclaw.backends.claude_models` is `memclaw.backends.claude.models`, `memclaw.backends.cursor_hooks` is `memclaw.backends.cursor.hooks`, and `memclaw.backends.cursor_sdk_adapter` is `memclaw.backends.cursor.sdk_adapter`.
 
-`memclaw.tools` is now a package. `TOOL_DEFINITIONS`, `ToolExecutor` and `describe_tool_call` import from it as before, but `ToolExecutor` takes one `ToolContext` holding what it used to take as arguments: `ToolExecutor(config, store, index, search, found_images, platform=..., scheduler=...)` is now `ToolExecutor(ToolContext(config, store, index, search, found_images, platform=..., scheduler=...))`, and the current chat is `executor.context.chat_id` (was `executor.chat_id`).
+`memclaw.tools` is now a package. `TOOL_DEFINITIONS`, `ToolExecutor` and `describe_tool_call` import from it as before, but `ToolExecutor` takes one `ToolContext` holding what it used to take as arguments: `ToolExecutor(config, store, index, search, found_media, platform=..., scheduler=...)` is now `ToolExecutor(ToolContext(config, store, index, search, found_media, platform=..., scheduler=...))`, and the current chat is `executor.context.chat_id` (was `executor.chat_id`).
 
 ## From 2.x to 3.0
 

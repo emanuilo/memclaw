@@ -8,6 +8,7 @@ import numpy as np
 from loguru import logger
 
 from .chunking import Chunk, chunk_text
+from .media import MediaStore
 from ..config import MemclawConfig
 from ..openai_client import OpenAIClient
 
@@ -90,26 +91,40 @@ def _create_schema(db: sqlite3.Connection) -> None:
             )
         """)
 
-    # Platform-agnostic image registry (Telegram, WhatsApp, Slack, etc.)
+    # Files received in chat (photos, PDFs) on any platform: Telegram,
+    # WhatsApp, Slack. Was platform_images before PDFs were kept here.
+    _rename_platform_images(db)
     db.execute("""
-            CREATE TABLE IF NOT EXISTS platform_images (
+            CREATE TABLE IF NOT EXISTS media (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 platform TEXT NOT NULL,
                 media_ref TEXT NOT NULL,
                 description TEXT NOT NULL,
                 caption TEXT,
                 embedding BLOB,
-                created_at TEXT DEFAULT (datetime('now'))
+                created_at TEXT DEFAULT (datetime('now')),
+                kind TEXT NOT NULL DEFAULT 'image',
+                filename TEXT,
+                content_hash TEXT
             )
         """)
 
+    _ensure_media_columns(db)
     _migrate_telegram_images(db)
 
 
+def _rename_platform_images(db: sqlite3.Connection) -> None:
+    """One-time migration: the image registry became `media` when PDFs
+    joined it. A rename keeps every row and id; no file on disk moves."""
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "platform_images" in tables and "media" not in tables:
+        db.execute("ALTER TABLE platform_images RENAME TO media")
+
+
 def _migrate_telegram_images(db: sqlite3.Connection) -> None:
-    """One-time migration: copy telegram_images rows into platform_images."""
+    """One-time migration: copy telegram_images rows into media."""
     existing = db.execute(
-        "SELECT COUNT(*) FROM platform_images WHERE platform = 'telegram'"
+        "SELECT COUNT(*) FROM media WHERE platform = 'telegram'"
     ).fetchone()[0]
     if existing > 0:
         return
@@ -117,25 +132,21 @@ def _migrate_telegram_images(db: sqlite3.Connection) -> None:
     if telegram_count == 0:
         return
     db.execute("""
-            INSERT INTO platform_images (platform, media_ref, description, caption, embedding, created_at)
+            INSERT INTO media (platform, media_ref, description, caption, embedding, created_at)
             SELECT 'telegram', file_id, description, caption, embedding, created_at
             FROM telegram_images
         """)
 
 
-def _image_dict(row: tuple, score: float | None = None) -> dict:
-    """(id, platform, media_ref, description, caption, created_at, ...)
-    as the dict the bots send images from."""
-    return {
-        "id": row[0],
-        "platform": row[1],
-        "media_ref": row[2],
-        "file_id": row[2],  # backward compat alias
-        "description": row[3],
-        "caption": row[4],
-        "created_at": row[5],
-        "score": score,
-    }
+def _ensure_media_columns(db: sqlite3.Connection) -> None:
+    """Add kind/filename/content_hash on databases from before PDFs were kept."""
+    cols = {row[1] for row in db.execute("PRAGMA table_info(media)")}
+    if "kind" not in cols:
+        db.execute("ALTER TABLE media ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'")
+    if "filename" not in cols:
+        db.execute("ALTER TABLE media ADD COLUMN filename TEXT")
+    if "content_hash" not in cols:
+        db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
 class MemoryIndex:
@@ -149,6 +160,9 @@ class MemoryIndex:
         self.config = config
         self._openai: OpenAIClient | None = None
         self._init_db()
+        # Photos and PDFs kept from chat, in this database's `media` table.
+        # Looked up per call, so they always embed the way the index does.
+        self.media = MediaStore(self.db, lambda text: self.get_embedding(text))
 
     def _init_db(self):
         self.db = sqlite3.connect(str(self.config.db_path))
@@ -348,82 +362,17 @@ class MemoryIndex:
         return Chunk(*row) if row else None
 
     # ------------------------------------------------------------------
-    # Platform-agnostic image registry
-    # ------------------------------------------------------------------
-
-    async def store_platform_image(
-        self,
-        platform: str,
-        media_ref: str,
-        description: str,
-        caption: str | None = None,
-    ):
-        """Store an image reference for any platform (telegram, whatsapp, slack, etc.)."""
-        embedding = await self.get_embedding(description)
-        self.db.execute(
-            "INSERT INTO platform_images (platform, media_ref, description, caption, embedding) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (platform, media_ref, description, caption, self.serialize_embedding(embedding)),
-        )
-        self.db.commit()
-
-    def search_platform_images(
-        self,
-        query_embedding: np.ndarray,
-        limit: int = 5,
-        platform: str | None = None,
-    ) -> list[dict]:
-        """Vector search over stored images. Optionally filter by platform."""
-        if platform:
-            rows = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at, embedding "
-                "FROM platform_images WHERE embedding IS NOT NULL AND platform = ?",
-                (platform,),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at, embedding "
-                "FROM platform_images WHERE embedding IS NOT NULL"
-            ).fetchall()
-
-        if not rows:
-            return []
-
-        results = []
-        for row in rows:
-            stored_emb = self.deserialize_embedding(row[6])
-            similarity = float(
-                np.dot(query_embedding, stored_emb)
-                / (np.linalg.norm(query_embedding) * np.linalg.norm(stored_emb) + 1e-8)
-            )
-            results.append(_image_dict(row, score=similarity))
-
-        results.sort(key=lambda x: x["score"], reverse=True)
-        return results[:limit]
-
-    def get_platform_images(self, ids: list[int], platform: str | None = None) -> list[dict]:
-        """Stored images by id, in the order given; ids that don't exist
-        (or belong to another platform) are left out."""
-        found = {}
-        for image_id in ids:
-            row = self.db.execute(
-                "SELECT id, platform, media_ref, description, caption, created_at "
-                "FROM platform_images WHERE id = ? AND (? IS NULL OR platform = ?)",
-                (image_id, platform, platform),
-            ).fetchone()
-            if row is not None:
-                found[row[0]] = _image_dict(row)
-        return list(found.values())
-
-    # ------------------------------------------------------------------
     # Stats
     # ------------------------------------------------------------------
 
     def get_stats(self) -> dict:
         chunks = self.db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         files = self.db.execute("SELECT COUNT(*) FROM file_meta").fetchone()[0]
-        images = self.db.execute("SELECT COUNT(*) FROM platform_images").fetchone()[0]
-        return {"chunks": chunks, "files": files, "images": images}
+        counts = dict(self.db.execute("SELECT kind, COUNT(*) FROM media GROUP BY kind").fetchall())
+        return {
+            "chunks": chunks, "files": files,
+            "images": counts.get("image", 0), "pdfs": counts.get("pdf", 0),
+        }
 
     def status_rows(self) -> list[tuple[str, object]]:
         """``(label, value)`` pairs `memclaw status` shows for the index."""
@@ -431,8 +380,10 @@ class MemoryIndex:
         return [
             ("Indexed chunks", stats["chunks"]),
             ("Stored images", stats["images"]),
+            ("Stored PDFs", stats["pdfs"]),
             ("Database", self.config.db_path),
         ]
 
     def close(self):
         self.db.close()
+

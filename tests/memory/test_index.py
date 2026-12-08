@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
-from memclaw.memory import MemoryIndex
+from memclaw.memory import MemoryIndex, PdfMeta
 
 
 @pytest.fixture
@@ -200,9 +201,67 @@ class TestIndexScope:
 
     @pytest.mark.asyncio
     async def test_stats_count_images_from_every_platform(self, idx: MemoryIndex):
-        await idx.store_platform_image("whatsapp", "wa-1", "a cat")
-        await idx.store_platform_image("telegram", "tg-1", "a dog")
+        await idx.media.store("whatsapp", "wa-1", "a cat")
+        await idx.media.store("telegram", "tg-1", "a dog")
         assert idx.get_stats()["images"] == 2
+
+    @pytest.mark.asyncio
+    async def test_photos_and_pdfs_share_one_store(self, idx: MemoryIndex):
+        image_id = await idx.media.store("telegram", "tg-1", "a cat")
+        pdf_id = await idx.media.store(
+            "telegram", "tg-pdf", "PDF: the lease", None, PdfMeta("lease.pdf", "abc"),
+        )
+        assert idx.media.find("telegram", "pdf", "abc") == (pdf_id, "", "lease.pdf", "tg-pdf")
+        assert idx.media.find("slack", "pdf", "abc") is None
+        assert (idx.get_stats()["images"], idx.get_stats()["pdfs"]) == (1, 1)
+        found = idx.media.search(await idx.get_embedding("lease"))
+        assert {(item["id"], item["kind"]) for item in found} == {(image_id, "image"), (pdf_id, "pdf")}
+        [pdf] = idx.media.get([pdf_id], platform="telegram")
+        assert (pdf["media_ref"], pdf["filename"], pdf["kind"]) == ("tg-pdf", "lease.pdf", "pdf")
+        idx.media.relink(pdf_id, "tg-pdf-2")
+        assert idx.media.get([pdf_id])[0]["media_ref"] == "tg-pdf-2"
+
+
+    @pytest.mark.asyncio
+    async def test_recaption_updates_caption_text_and_search(self, idx: MemoryIndex):
+        pdf_id = await idx.media.store(
+            "slack", "/m/a.pdf", "PDF: a.pdf\nCaption: tax", "tax", PdfMeta("a.pdf", "h"),
+        )
+        await idx.media.store("slack", "/m/cat.jpg", "a cat on a sofa")
+        query = await idx.get_embedding("insurance")
+        assert all(hit["score"] < 0.01 for hit in idx.media.search(query))  # nothing matches yet
+        await idx.media.recaption(pdf_id, "tax\ninsurance", "PDF: a.pdf\nCaption: tax\ninsurance")
+        [row] = idx.media.get([pdf_id])
+        assert (row["caption"], row["description"]) == ("tax\ninsurance", "PDF: a.pdf\nCaption: tax\ninsurance")
+        top = idx.media.search(query)[0]
+        assert top["id"] == pdf_id and top["score"] > 0.1
+
+
+class TestMediaMigration:
+    def test_platform_images_is_renamed_with_its_rows(self, cfg: MemclawConfig):
+        """A database from before PDFs keeps every image, id and caption."""
+        cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
+        old = sqlite3.connect(cfg.db_path)
+        old.execute(
+            "CREATE TABLE platform_images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "platform TEXT NOT NULL, media_ref TEXT NOT NULL, description TEXT NOT NULL, "
+            "caption TEXT, embedding BLOB, created_at TEXT DEFAULT (datetime('now')))"
+        )
+        old.execute(
+            "INSERT INTO platform_images (id, platform, media_ref, description, caption) "
+            "VALUES (7, 'whatsapp', '/m/a.jpg', 'Image: a cat', 'Tom')"
+        )
+        old.commit()
+        old.close()
+        index = MemoryIndex(cfg)
+        tables = {row[0] for row in index.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "platform_images" not in tables
+        [row] = index.media.get([7])
+        assert (row["platform"], row["media_ref"], row["caption"], row["kind"]) == (
+            "whatsapp", "/m/a.jpg", "Tom", "image",
+        )
+        index.close()
+        MemoryIndex(cfg).close()  # opening again is a no-op
 
 
 class TestSearchQueries:

@@ -39,11 +39,19 @@ The conversation is bounded only by the backend's own context management (e.g. C
 
 The system prompt is **static for a session**, so the backend can prompt-cache it. It is built when a session is created and contains:
 
-1. **AGENTS.md** — your behavioural instructions (editable via the `update_instructions` tool).
-2. Reply-formatting rules and a description of the per-message context block.
-3. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
+1. **AGENTS.md** — yours: the persona and your behavioural instructions (editable via the `update_instructions` tool). It names no tools.
+2. **Memclaw's rules** — which tool to use when, what to save, the filesystem boundary. They are in the code, so they change with the tools; AGENTS.md wins on style and standing instructions.
+3. Reply-formatting rules and a description of the per-message context block.
+4. **MEMORY.md** — your permanent memory (see Permanent Memory in the Prompt below).
 
 The template, and the fingerprint described above, are in `memclaw/instructions.py`.
+
+Until December 2026 the rules lived in AGENTS.md, which is copied once at setup, so old installs kept old tool names. On the first start after the upgrade Memclaw takes them out (`memclaw/agent_file.py`):
+
+- An AGENTS.md that starts with one of those shipped defaults, unedited, is slimmed to today's default; anything appended after it (your instructions) is kept.
+- In an edited file, a section (a `## ` heading up to the next one) is removed only when all of it is still exactly as Memclaw shipped it. A section you changed or added to is kept whole, heading included; so are the title, the persona and `## User instructions`.
+
+The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-moved`, records that the upgrade is done, so it never runs again: a rule section you put back later stays. A new install gets the marker with its default AGENTS.md. If the file can't be read or written, it is left as it was, a warning is logged, and the upgrade is tried again on the next start.
 
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
@@ -69,7 +77,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ```
 ~/.memclaw/
 ├── MEMORY.md                  # Profile + index, written only by consolidation
-├── .history/                  # MEMORY.md before each consolidation (last 60)
+├── .history/                  # MEMORY.md before each consolidation (last 60), AGENTS.md before its upgrade
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes
@@ -246,13 +254,13 @@ Memclaw can also store and retrieve images sent through Telegram, WhatsApp or Sl
 When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, and saves (`image_save`):
 
 1. The description as a text entry in the daily file.
-2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `platform_images` table.
+2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `media` table (named `platform_images` before PDFs were kept there; it is renamed in place on startup).
 
 For local images (CLI mode), the file path and any caption are saved the same way, under the platform `local`.
 
 ### Retrieval
 
-When you ask "show me that photo of the sunset," the agent runs `image_search`: a vector search over the `platform_images` table using the query's embedding, limited to images saved on the platform you're talking on (a Telegram `file_id` can't be sent through Slack; the terminal searches every platform). It returns the 5 closest images with their ids and descriptions and sends nothing. The agent reads the descriptions and calls `image_send` with the ids of the images that are what you asked for — a similarity score alone can't tell your passport from your ID card when both descriptions mention your name — and each image goes out at most once per reply, even after several searches.
+When you ask "show me that photo of the sunset," the agent runs `media_search`: a vector search over the `media` table (photos and PDFs together) using the query's embedding, limited to files saved on the platform you're talking on (a Telegram `file_id` can't be sent through Slack; the terminal searches every platform). It returns the 5 closest files with their ids, kind and descriptions and sends nothing. The agent reads the descriptions and calls `media_send` with the ids of the files that are what you asked for — a similarity score alone can't tell your passport from your ID card when both descriptions mention your name — and each file goes out at most once per reply, even after several searches.
 
 ---
 
@@ -264,7 +272,8 @@ All of the above is the `memclaw/memory/` package. Other code imports what its `
 |---|---|
 | `notes.py` | `MemoryStore`: appends entries to the daily files, lists the notes |
 | `chunking.py` | Splits a note into chunks (per entry, at headings, by size) |
-| `index.py` | `MemoryIndex`: the SQLite database (chunks, embeddings and their cache, the FTS5 index, the image registry). The only code here that runs SQL |
+| `index.py` | `MemoryIndex`: the SQLite database (chunks, embeddings and their cache, the FTS5 index). With `media.py`, the only code here that runs SQL |
+| `media.py` | `MediaStore` (`index.media`): the photos and PDFs kept from chat, in the index's `media` table. A file sent again keeps its row; a new caption is added to it and re-embedded |
 | `search.py` | `HybridSearch`: the search pipeline (merge, decay, MMR). It reads the index through `MemoryIndex` methods |
 | `consolidation.py`, `refs.py` | `Consolidator`: writes MEMORY.md and checks its references |
 | `vault.py` | `MemoryVault`: the notes and the index opened together, one method per one-off command (`memclaw save`, `search`, `index`, `consolidate`, `status`) |
@@ -322,8 +331,8 @@ User Message (chat → session key)
 │           ├─ memory_save   → append to today's daily file → index
 │           ├─ memory_search → run full search pipeline
 │           ├─ image_save    → store image metadata
-│           ├─ image_search  → vector search over image descriptions (candidates)
-│           └─ image_send    → send the chosen images with the reply
+│           ├─ media_search  → vector search over photo and PDF descriptions (candidates)
+│           └─ media_send    → send the chosen photos / PDFs with the reply
 ├─ 4. Save the session id + AGENTS.md / MEMORY.md hashes
 ├─ 5. Schedule consolidation in the background (if threshold reached)
 │

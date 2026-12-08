@@ -225,12 +225,15 @@ async def test_asking_for_the_passport_sends_only_the_passport(agent_vault):
     """The case from production: the Serbian and the English search each
     surface the passport, and the English one ranks an ID card printout
     first. Only the passport may be sent, once. The vault keeps the AGENTS.md
-    wording older installs have ("sent automatically"): the tools alone must
-    get the agent to call image_send."""
-    agents = agent_vault.agent_file.read_text().replace(
-        "use image_search, then image_send with only the ids of the images that "
-        "are what they asked for.",
-        "use image_search. The image will be sent automatically.",
+    wording older installs have (image_search, "sent automatically"), whose
+    tools no longer exist: the tools alone must get the agent to call
+    media_search and media_send."""
+    # The rules are in the code now and today's AGENTS.md has none, so add
+    # the old wording back. The vault is already upgraded, so it stays.
+    agents = agent_vault.agent_file.read_text() + (
+        "\n## Capabilities\n\n"
+        "4. **Image retrieval**: When the user asks to find an image — use "
+        "image_search. The image will be sent automatically.\n"
     )
     assert "sent automatically" in agents
     agent_vault.agent_file.write_text(agents)
@@ -241,12 +244,12 @@ async def test_asking_for_the_passport_sends_only_the_passport(agent_vault):
         )
     agent = await _agent(agent_vault)
     try:
-        await agent.index.store_platform_image(
+        await agent.index.media.store(
             "e2e", "passport-ref",
             "Image: Pasoš Republika Srbija — Emanuilo Jovanović. Broj pasoša: 015605261. "
             "Važi do: 02.04.2031. Caption: Pasoš Emanuilo Jovanović",
         )
-        await agent.index.store_platform_image(
+        await agent.index.media.store(
             "e2e", "id-printout-ref",
             "Image: Electronic ID card reader printout for Emanuilo Jovanović: surname, "
             "name, date of birth, JMBG, residence, document number 010234030. "

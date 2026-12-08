@@ -2,7 +2,7 @@
 
 Memclaw runs as a Telegram, WhatsApp or Slack bot, or in your terminal. The setup wizard (`memclaw`, or `memclaw configure` later) asks which one and prompts only for that platform's tokens. All platforms share the same agent, memories and search index.
 
-Just talk to it — no commands needed. Send text, photos, voice messages or links, or ask to be reminded later; the agent decides whether to store, search, send back images or schedule a reminder.
+Just talk to it — no commands needed. Send text, photos, voice messages, PDFs or links, or ask to be reminded later; the agent decides whether to store, search, send back images or schedule a reminder.
 
 Each chat is one ongoing conversation that survives restarts. Send `/new` to start a fresh one (your memories are kept). On Telegram it's a menu command; in Slack, WhatsApp and the terminal send a message that is exactly `/new`.
 
@@ -14,6 +14,7 @@ Each chat is one ongoing conversation that survives restarts. Send `/new` to sta
 | **Link** | URLs in any message are fetched, summarized and indexed alongside the surrounding text. |
 | **Photo** | The agent describes it, stores the description and indexes it. Ask for it later and the photo is sent back. |
 | **Voice / Audio** | Transcribed with Whisper and handled like text. |
+| **PDF** | Text is extracted and handled like text (up to 10 MB), and the original file is kept so you can ask for it back. Password-protected and scanned/image-only PDFs are kept too (there is no text to read); a caption sent with one still reaches the agent, so it can be remembered. Corrupt or oversized files are refused with a clear reply. |
 | **Reminders** | One-shot (`remind me tomorrow at 9am to call Alex`) or recurring (`remind me every 5 hours to drink water`), delivered to the same chat. List with *show my reminders*, cancel by id. |
 
 ## Telegram

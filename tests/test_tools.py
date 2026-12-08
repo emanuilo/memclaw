@@ -12,18 +12,18 @@ from memclaw.memory import SearchResult
 from memclaw.tools import ToolContext, ToolExecutor
 
 
-def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", found_images=None):
+def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", found_media=None):
     store = MagicMock()
     store.save.return_value = config.memory_dir / "memory" / "2026-01-01.md"
     index = MagicMock()
     index.index_file = AsyncMock()
-    index.store_platform_image = AsyncMock()
+    index.media.store = AsyncMock()
     search = MagicMock()
     search.search = AsyncMock(return_value=[])
-    search.search_images = AsyncMock(return_value=[])
+    search.search_media = AsyncMock(return_value=[])
     executor = ToolExecutor(ToolContext(
         config=config, store=store, index=index, search=search,
-        found_images=[] if found_images is None else found_images,
+        found_media=[] if found_media is None else found_media,
         platform=platform, scheduler=scheduler, chat_id=chat_id,
     ))
     return executor, store, index, search
@@ -99,7 +99,7 @@ class TestImageTools:
             "image_save", {"description": "A cat " * 30, "media_ref": "f1", "caption": "Tom"},
         )
         assert out == f"Image saved: {('A cat ' * 30)[:100]}"
-        index.store_platform_image.assert_awaited_once_with(
+        index.media.store.assert_awaited_once_with(
             platform="local", media_ref="f1",
             description=f"Image: {'A cat ' * 30} Caption: Tom", caption="Tom",
         )
@@ -108,38 +108,51 @@ class TestImageTools:
     @pytest.mark.asyncio
     async def test_image_search(self, config):
         executor, _, _, search = _executor(config)
-        search.search_images.return_value = [
+        search.search_media.return_value = [
             {"id": 3, "score": 0.81234, "description": "word " * 100},
         ]
-        out = await executor.execute("image_search", {"query": "cat"})
-        search.search_images.assert_awaited_once_with("cat", limit=5, platform="telegram")
+        out = await executor.execute("media_search", {"query": "cat"})
+        search.search_media.assert_awaited_once_with("cat", limit=5, platform="telegram")
         description = " ".join(("word " * 100).split())[:300] + "…"
         assert out == (
-            "Closest stored images, best first (nothing sent yet):\n"
-            f"- id 3 (match 0.81): {description}"
-            "\nCall image_send with the ids of the ones the user asked for."
+            "Closest stored files, best first (nothing sent yet):\n"
+            f"- id 3 (photo, match 0.81): {description}"
+            "\nCall media_send with the ids of the ones the user asked for."
         )
 
     @pytest.mark.asyncio
     async def test_image_search_nothing_found(self, config):
         executor, *_ = _executor(config)
-        assert await executor.execute("image_search", {"query": "cat"}) == "No matching images found."
+        assert await executor.execute("media_search", {"query": "cat"}) == "No matching photos or PDFs found."
 
     @pytest.mark.asyncio
     async def test_image_send(self, config):
         found: list[dict] = [{"id": 1}]
-        executor, _, index, _ = _executor(config, found_images=found)
-        index.get_platform_images.return_value = [{"id": 1}, {"id": 2}]
-        out = await executor.execute("image_send", {"ids": ["1", 2, 5, 4]})
-        index.get_platform_images.assert_called_once_with([1, 2, 5, 4], platform="telegram")
-        assert out == "Sending 2 image(s) with your reply. No stored image with id 4, 5."
+        executor, _, index, _ = _executor(config, found_media=found)
+        index.media.get.return_value = [{"id": 1}, {"id": 2}]
+        out = await executor.execute("media_send", {"ids": ["1", 2, 5, 4]})
+        index.media.get.assert_called_once_with([1, 2, 5, 4], platform="telegram")
+        assert out == "Sending 2 file(s) with your reply. No stored file with id 4, 5."
         assert found == [{"id": 1}, {"id": 2}]
 
     @pytest.mark.asyncio
     async def test_image_send_nothing(self, config):
         executor, _, index, _ = _executor(config)
-        index.get_platform_images.return_value = []
-        assert await executor.execute("image_send", {}) == "Nothing to send."
+        index.media.get.return_value = []
+        assert await executor.execute("media_send", {}) == "Nothing to send."
+
+
+class TestMediaTools:
+    @pytest.mark.asyncio
+    async def test_search_labels_photos_and_pdfs(self, config):
+        executor, _, _, search = _executor(config)
+        search.search_media.return_value = [
+            {"id": 4, "score": 0.9, "kind": "pdf", "description": "PDF: lease.pdf"},
+            {"id": 2, "score": 0.5, "kind": "image", "description": "Image: a cat"},
+        ]
+        out = await executor.execute("media_search", {"query": "lease"})
+        assert "- id 4 (PDF, match 0.90): PDF: lease.pdf" in out
+        assert "- id 2 (photo, match 0.50): Image: a cat" in out
 
 
 class TestFileTools:

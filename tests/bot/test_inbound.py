@@ -10,9 +10,10 @@ from memclaw.bot.inbound import is_allowed
 
 
 def test_pipeline_never_saves_on_its_own():
-    """Voice transcriptions, link summaries and photos are left for the agent
-    to save (spec #7: no double storage): the prompts say they are NOT saved
-    yet (test_parity.py) and nothing here calls the store."""
+    """Voice transcriptions, link summaries, photos and PDF text are left for
+    the agent to save (spec #7: no double storage): the prompts say they are
+    NOT saved yet (test_parity.py) and nothing here calls the store. (A PDF's
+    file reference goes in the media registry, like a photo's media_ref.)"""
     assert "store.save" not in inspect.getsource(inbound)
 
 
@@ -22,33 +23,27 @@ def test_is_allowed():
     assert not is_allowed("c", [])  # an empty allowlist lets nobody in
 
 
-class TestAgentsFile:
-    """Verify AGENTS.md (the externalized system prompt) has the right content."""
+class TestPromptRules:
+    """The rules the prompts rely on (content marked NOT saved yet is for the
+    agent to save or not) are in the system prompt Memclaw builds."""
 
-    def _read_agents(self, tmp_config) -> str:
-        agents_path = tmp_config.agent_file
-        assert agents_path.exists(), f"AGENTS.md not found at {agents_path}"
-        return agents_path.read_text()
+    def _rules(self) -> str:
+        from memclaw.instructions import build_system_prompt
+        return build_system_prompt("", "")
 
-    def test_mentions_permanent_memory(self, tmp_config):
-        content = self._read_agents(tmp_config)
+    def test_mentions_permanent_memory(self):
+        content = self._rules()
         assert "MEMORY.md" in content
         assert "memory_save" in content
         assert "permanent=true" not in content
 
-    def test_mentions_not_saved_yet(self, tmp_config):
-        content = self._read_agents(tmp_config)
-        assert "NOT" in content
-        assert "saved" in content.lower()
+    def test_mentions_not_saved_yet(self):
+        assert "NOT been saved yet" in self._rules()
 
-    def test_mentions_voice_not_saved(self, tmp_config):
-        content = self._read_agents(tmp_config)
-        assert "Voice message" in content
+    def test_mentions_voice_pdf_and_link_markers(self):
+        content = self._rules()
+        for marker in ("[Voice message]", "[PDF]", "[Link summary]"):
+            assert marker in content
 
-    def test_mentions_link_not_saved(self, tmp_config):
-        content = self._read_agents(tmp_config)
-        assert "Link summary" in content
-
-    def test_has_user_instructions_section(self, tmp_config):
-        content = self._read_agents(tmp_config)
-        assert "User instructions" in content
+    def test_agents_md_has_user_instructions_section(self, tmp_config):
+        assert "User instructions" in tmp_config.agent_file.read_text()

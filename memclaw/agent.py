@@ -62,13 +62,13 @@ class MemclawAgent:
         self.store = MemoryStore(config)
         self.index = MemoryIndex(config)
         self.search = HybridSearch(config, self.index)
-        self._found_images: list[dict] = []
+        self._found_media: list[dict] = []
         self._tools = ToolExecutor(ToolContext(
             config=config,
             store=self.store,
             index=self.index,
             search=self.search,
-            found_images=self._found_images,
+            found_media=self._found_media,
             platform=platform,
             scheduler=scheduler,
         ))
@@ -216,7 +216,7 @@ class MemclawAgent:
         chat_id: str | None,
         on_tool: ProgressCallback | None,
     ) -> tuple[str, list[dict]]:
-        self._found_images.clear()
+        self._found_media.clear()
         self._tools.context.chat_id = chat_id
         turn = self.sessions.begin(chat_id)
 
@@ -270,7 +270,7 @@ class MemclawAgent:
         self.consolidator.schedule()
 
         response_text = result.text or "I couldn't generate a response."
-        return (response_text, list(self._found_images))
+        return (response_text, list(self._found_media))
 
     def _log_turn(self, result: TurnResult, elapsed_ms: int) -> None:
         tokens = (

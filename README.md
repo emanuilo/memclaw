@@ -50,12 +50,13 @@ Just talk to it. No commands, no folders, no tags — the agent works out what t
 | 💬 | **Text** — a fact, a decision, a passing thought | Saves what matters (and skips "ok thanks"), rephrasing messy messages | *"What did I decide about the lease?"* |
 | 🎙️ | **Voice notes** | Transcribes them with Whisper and saves the content like text | *"What was that idea I had on my run?"* |
 | 🖼️ | **Photos** — receipts, whiteboards, documents | Describes the image in detail and indexes the description | *"Send me my passport photo"* — and gets the photo back |
+| 📄 | **PDFs** — contracts, statements, notes | Extracts the text, keeps the file, and can send it back | *"Send me that policy PDF again"* |
 | 🔗 | **Links** | Fetches the page and saves a summary with the URL | *"That article about distributed databases"* |
 | ⏰ | **Reminders** — *"every Monday at 9"*, *"tomorrow at 6pm"* | Schedules one-shot or recurring reminders | They arrive in the same chat |
 | 📝 | **Lists and files** — *"keep my todos in todos.md"* | Maintains your own notes inside the vault, searchable like everything else | *"What's left on my todo list?"* |
 | 🧭 | **Preferences** — *"always reply in Spanish"* | Remembers how you want it to behave, in every future chat | — |
 
-Voice works in Telegram, WhatsApp and Slack; in the terminal you save a photo by giving its path. Setup for each app is in [docs/platforms.md](docs/platforms.md).
+Voice and PDFs work in Telegram, WhatsApp and Slack; in the terminal you save a photo by giving its path. Setup for each app is in [docs/platforms.md](docs/platforms.md).
 
 ## How memory works
 
@@ -80,10 +81,10 @@ Memclaw is local-first, not offline. Here's exactly where your data goes:
 
 | Where | What |
 |-------|------|
-| **Your machine** (`~/.memclaw/`) | All memories as Markdown, the search index, reminders, conversation ids, and photos sent via WhatsApp or Slack. Links are fetched from your machine. |
+| **Your machine** (`~/.memclaw/`) | All memories as Markdown, the search index, reminders, conversation ids, and photos and PDFs sent via WhatsApp or Slack. Links are fetched from your machine. |
 | **OpenAI** | Memory text and messages for embeddings, voice messages for transcription, fetched page text for link summaries. |
 | **Anthropic** (or **Cursor**) | Your messages and photos, `MEMORY.md`, the matching memory snippets, notes the agent opens, and the past day's notes during consolidation. |
-| **Your chat app** | The conversation itself, as with any bot. Telegram photos stay on Telegram; Memclaw keeps a reference and a description. |
+| **Your chat app** | The conversation itself, as with any bot. Telegram photos and PDFs stay on Telegram; Memclaw keeps a reference and a description. |
 
 Memclaw itself sends nothing anywhere else.
 

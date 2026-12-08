@@ -31,11 +31,35 @@ _MIME_TO_EXT = {
     "audio/mpeg": ".mp3",
     "audio/mp4": ".m4a",
     "audio/aac": ".aac",
+    "application/pdf": ".pdf",
 }
+_PDF_MIMES = {"application/pdf"}
 
 
 def _mime_to_ext(mime_type: str) -> str:
     return _MIME_TO_EXT.get(mime_type, _MIME_TO_EXT.get(mime_type.split(";")[0].strip(), ""))
+
+
+def _is_pdf(doc, filename: str) -> bool:
+    mime = (doc.mimetype or "").split(";")[0].strip()
+    return mime in _PDF_MIMES or filename.lower().endswith(".pdf")
+
+
+def _document_size(doc) -> int | None:
+    file_length = getattr(doc, "fileLength", None)
+    if file_length in (None, ""):
+        return None
+    return int(file_length)
+
+
+async def _download(cli: NewAClient, ev: MessageEv, sorry: str, message=None) -> bytes | None:
+    """The media of *message* (default: the event's own message)."""
+    try:
+        return await cli.download_any(message if message is not None else ev.Message)
+    except Exception as exc:
+        logger.exception("Failed to download WhatsApp file: {exc}", exc=exc)
+        await cli.reply_message(sorry, ev)
+        return None
 
 
 class WhatsAppBot:
@@ -108,6 +132,13 @@ class WhatsAppBot:
         if msg.audioMessage.ListFields():
             await self._handle_audio(cli, ev)
             return
+        if msg.documentMessage.ListFields():
+            await self._handle_document(cli, ev, msg)
+            return
+        # A document sent with a caption arrives wrapped in its own message.
+        if msg.documentWithCaptionMessage.message.documentMessage.ListFields():
+            await self._handle_document(cli, ev, msg.documentWithCaptionMessage.message)
+            return
 
         text = msg.conversation or msg.extendedTextMessage.text
         if text and text.strip().lower() == "/new":
@@ -132,11 +163,8 @@ class WhatsAppBot:
         sender = ev.Info.MessageSource.Sender.User
         logger.info("WhatsApp image from {s}, caption={c!r}", s=mask_user_id(sender), c=caption)
 
-        try:
-            image_bytes = await cli.download_any(ev.Message)
-        except Exception as exc:
-            logger.exception("Failed to download WhatsApp image: {exc}", exc=exc)
-            await cli.reply_message("Sorry, I couldn't download that image.", ev)
+        image_bytes = await _download(cli, ev, "Sorry, I couldn't download that image.")
+        if image_bytes is None:
             return
 
         mime_type = img_msg.mimetype or "image/jpeg"
@@ -151,11 +179,8 @@ class WhatsAppBot:
         sender = ev.Info.MessageSource.Sender.User
         logger.info("WhatsApp voice/audio from {s}", s=mask_user_id(sender))
 
-        try:
-            audio_bytes = await cli.download_any(ev.Message)
-        except Exception as exc:
-            logger.exception("Failed to download WhatsApp audio: {exc}", exc=exc)
-            await cli.reply_message("Sorry, I couldn't download that audio message.", ev)
+        audio_bytes = await _download(cli, ev, "Sorry, I couldn't download that audio message.")
+        if audio_bytes is None:
             return
 
         mime_type = audio_msg.mimetype or "audio/ogg"
@@ -168,11 +193,36 @@ class WhatsAppBot:
 
         await self._answer(cli, ev, await self.inbound.voice_prompt(text))
 
+    async def _handle_document(self, cli: NewAClient, ev: MessageEv, holder):
+        """*holder* is the message carrying the documentMessage: the event's
+        own, or the inner one of a documentWithCaptionMessage."""
+        doc = holder.documentMessage
+        filename = str(doc.fileName or doc.title or "document.pdf")
+        if not _is_pdf(doc, filename):
+            logger.debug("Ignoring non-PDF WhatsApp document: {f}", f=filename)
+            return
+        sender = ev.Info.MessageSource.Sender.User
+        logger.info("WhatsApp PDF from {s}: {f}", s=mask_user_id(sender), f=filename)
+        if err := self.inbound.pdf_size_error(_document_size(doc)):
+            await cli.reply_message(err, ev)
+            return
+        pdf_bytes = await _download(cli, ev, "Sorry, I couldn't download that PDF.", holder)
+        if pdf_bytes is None:
+            return
+        intake = await self.inbound.accept_pdf(
+            pdf_bytes, filename=filename, caption=doc.caption or "",
+            media_dir=self.config.whatsapp_media_dir,
+        )
+        if intake.reply:
+            await cli.reply_message(intake.reply, ev)
+            return
+        await self._answer(cli, ev, intake.prompt or "")
+
     async def _answer(
         self, cli: NewAClient, ev: MessageEv, prompt: str, *, image: tuple[bytes, str] | None = None,
     ):
-        response_text, found_images = await self.inbound.ask(prompt, chat_id=self._chat_id(ev), image=image)
-        await self._send_response(cli, ev, response_text, found_images)
+        response_text, found_media = await self.inbound.ask(prompt, chat_id=self._chat_id(ev), image=image)
+        await self._send_response(cli, ev, response_text, found_media)
 
     # ── Sending replies ──────────────────────────────────────────────
 
@@ -181,13 +231,13 @@ class WhatsAppBot:
         cli: NewAClient,
         ev: MessageEv,
         response_text: str,
-        found_images: list[dict],
+        found_media: list[dict],
     ):
-        """Send agent response: images first, then text."""
+        """Send agent response: photos and PDFs first, then text."""
         chat = ev.Info.MessageSource.Chat
 
-        for img in found_images:
-            note = await self._send_image(cli, chat, img)
+        for item in found_media:
+            note = await self._send_file(cli, chat, item)
             if note:
                 response_text = f"{response_text}\n\n{note}" if response_text else note
 
@@ -198,18 +248,26 @@ class WhatsAppBot:
                 logger.exception("Failed to send WhatsApp message: {exc}", exc=exc)
 
     @staticmethod
-    async def _send_image(cli: NewAClient, chat, img: dict) -> str:
-        """Send an image saved on WhatsApp. For one saved elsewhere, return a
-        note to add to the reply instead."""
-        platform = img.get("platform", "telegram")
-        media_ref = img.get("media_ref") or img.get("file_id", "")
+    async def _send_file(cli: NewAClient, chat, item: dict) -> str:
+        """Send an image or PDF saved on WhatsApp. For one saved elsewhere,
+        return a note to add to the reply instead."""
+        platform = item.get("platform", "telegram")
+        media_ref = item.get("media_ref") or item.get("file_id", "")
+        kind = "PDF" if item.get("kind") == "pdf" else "image"
         if not (platform == "whatsapp" and media_ref and Path(media_ref).exists()):
-            desc = img.get("description", "an image")
-            return f"(Found image: {desc} — originally saved via {platform})"
+            desc = item.get("description", f"a {kind.lower()}")
+            return f"(Found {kind}: {desc} — originally saved via {platform})"
         try:
-            await cli.send_image(chat, media_ref, caption=img.get("caption") or None)
+            if item.get("kind") == "pdf":
+                await cli.send_document(
+                    chat, media_ref, caption=item.get("caption") or None,
+                    filename=item.get("filename") or Path(media_ref).name,
+                    mimetype="application/pdf",
+                )
+            else:
+                await cli.send_image(chat, media_ref, caption=item.get("caption") or None)
         except Exception as exc:
-            logger.exception("Failed to send WhatsApp image: {exc}", exc=exc)
+            logger.exception("Failed to send WhatsApp {kind}: {exc}", kind=kind, exc=exc)
         return ""
 
     # ── Lifecycle ────────────────────────────────────────────────────

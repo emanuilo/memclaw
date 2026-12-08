@@ -40,7 +40,7 @@ _DENY_RESPONSE = {
     "agent_message": (
         "Built-in Cursor tools are disabled in Memclaw. "
         "Use Memclaw MCP tools only (memory_save, memory_search, "
-        "image_save, image_search, reminder_create, file_read, file_write, ...)."
+        "image_save, media_search, reminder_create, file_read, file_write, ...)."
     ),
 }
 
