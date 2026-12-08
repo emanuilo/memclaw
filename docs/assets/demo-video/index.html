@@ -88,6 +88,12 @@
   .photo img { display: block; width: 250px; border-radius: 15px; }
   .photo .cap { padding: 6px 8px 2px; font-size: 14.5px; }
   .link { color: #7FDFFB; text-decoration: underline; text-underline-offset: 3px; }
+  .doc { display: flex; align-items: center; gap: 13px; padding-right: 6px; }
+  .doc .ic { width: 38px; height: 46px; border-radius: 7px; background: #E5484D; color: #fff; font-size: 10.5px;
+             display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; letter-spacing: .5px;
+             clip-path: polygon(0 0, 70% 0, 100% 24%, 100% 100%, 0 100%); }
+  .doc .fn { font-size: 16px; }
+  .doc .sz { font-size: 12.5px; opacity: .6; margin-top: 2px; }
 
   /* Dark scene */
   #dark { background: #0B0D10; color: #F7F7F5; }
@@ -146,21 +152,10 @@
       <div id="introWord"><span class="mem">mem</span><span class="cyan">claw</span></div>
     </div>
     <div id="introTag">Your second brain, <span class="cyan">actually remembers.</span></div>
-    <div id="introPill"><span class="pill mono"><span class="dot"></span>Open source · MIT · pip install memclaw</span></div>
+    <div id="introPill"><span class="pill mono"><span class="dot"></span>Open source · MIT · uv tool install memclaw</span></div>
   </div>
 
-  <div class="abs" id="copy">
-    <div class="copyBlock" id="copy1">
-      <span class="eyebrow mono">01 / SAVE</span>
-      <div class="head">Drop anything<br>into a chat.</div>
-      <div class="sub">Thoughts, voice notes, photos, links. Memclaw decides what's worth keeping.</div>
-    </div>
-    <div class="copyBlock" id="copy2">
-      <span class="eyebrow mono">02 / RECALL</span>
-      <div class="head">Ask for it<br><span class="cyan">months later.</span></div>
-      <div class="sub">Hybrid search finds it from a vague description — and sends the photo back.</div>
-    </div>
-  </div>
+  <div class="abs" id="copy"></div>
 
   <div class="abs" id="chat">
     <div id="chatHead">
@@ -181,7 +176,7 @@
   <div class="glow" style="left:380px;top:260px;width:560px;height:360px;background:#03C8F7;opacity:.10"></div>
   <div class="abs" id="darkHead">
     <span class="eyebrowD mono">HOW IT WORKS</span>
-    <h2>Three layers, <span class="cyan">no surprises.</span></h2>
+    <h2>Your notes, <span class="cyan">searched and distilled.</span></h2>
   </div>
   <div class="dcard" id="dc1" style="left:84px">
     <div class="lab mono">01 / NOTES</div>
@@ -244,21 +239,53 @@ const set = (el, o) => { for (const k in o) el.style[k] = o[k]; };
 const bars = n => Array.from({length: n}, (_, i) => `<span data-i="${i}"></span>`).join('');
 const MSGS = [
   { at: 5.0,  side: 'me',  html: `Just had coffee with Alex — she's moving to Berlin for a role at Stripe.` },
-  { at: 6.2,  side: 'bot', typing: 0.7, html: `<span class="tick">✓</span>Saved: <b>Alex → Berlin</b>, new role at Stripe.` },
-  { at: 7.3,  side: 'me',  html: `<div class="voice"><div class="play"></div><div class="bars">${bars(26)}</div><span class="dur mono">0:07</span></div>`, voice: true },
-  { at: 8.3,  side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Transcribed & saved: <b>idea for the onboarding flow</b>.` },
-  { at: 9.3,  side: 'me',  html: `<img src="wb.jpg"><div class="cap">sprint planning board</div>`, photo: true },
-  { at: 10.3, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Saved — sprint board: <b>To Do, Doing, Done</b> with sticky notes.` },
-  { at: 11.3, side: 'me',  html: `read later <span class="link">jepsen.io/consistency</span>` },
-  { at: 12.3, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Summarized & saved: <b>a map of database consistency models</b>.` },
-  { at: 14.4, side: 'mid', html: `<span class="divider mono">4 months later</span>` },
-  { at: 15.0, side: 'me',  html: `where did Alex move again?` },
-  { at: 16.2, side: 'bot', typing: 0.8, html: `<b>Berlin</b> — she took a role at Stripe.<span class="meta mono">from your note · 2026-06-12</span>` },
-  { at: 17.3, side: 'me',  html: `send me the sprint whiteboard` },
-  { at: 18.5, side: 'bot', typing: 0.8, html: `<img src="wb.jpg"><div class="cap">Here it is — saved on 2026-06-12.</div>`, photo: true },
-  { at: 19.6, side: 'me',  html: `remind me tomorrow at 9 to call her` },
-  { at: 20.5, side: 'bot', typing: 0.5, html: `<span class="tick">⏰</span>Reminder set for <b>tomorrow, 09:00</b>.` },
+  { at: 5.9,  side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Saved: <b>Alex → Berlin</b>, new role at Stripe.` },
+  { at: 6.8,  side: 'me',  html: `<div class="voice"><div class="play"></div><div class="bars">${bars(26)}</div><span class="dur mono">0:07</span></div>`, voice: true },
+  { at: 7.7,  side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Transcribed & saved: <b>idea for the onboarding flow</b>.` },
+  { at: 8.6,  side: 'me',  html: `<img src="wb.jpg"><div class="cap">sprint planning board</div>`, photo: true },
+  { at: 9.5,  side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Saved — sprint board: <b>To Do, Doing, Done</b> with sticky notes.` },
+  { at: 10.4, side: 'me',  html: `<div class="doc"><div class="ic mono">PDF</div><div><div class="fn">apartment-lease.pdf</div><div class="sz mono">6 pages · 284 KB</div></div></div>` },
+  { at: 11.3, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Read 6 pages & saved: <b>apartment lease, signed June 2026</b>.` },
+  { at: 12.2, side: 'me',  html: `read later <span class="link">jepsen.io/consistency</span>` },
+  { at: 13.1, side: 'bot', typing: 0.6, html: `<span class="tick">✓</span>Summarized & saved: <b>a map of database consistency models</b>.` },
+  { at: 14.3, side: 'mid', html: `<span class="divider mono">4 months later</span>` },
+  { at: 14.9, side: 'me',  html: `where did Alex move again?` },
+  { at: 15.9, side: 'bot', typing: 0.7, html: `<b>Berlin</b> — she took a role at Stripe.<span class="meta mono">from your note · 2026-06-12</span>` },
+  { at: 16.8, side: 'me',  html: `how much notice do I give on the lease?` },
+  { at: 17.8, side: 'bot', typing: 0.7, html: `<b>Two months</b>, in writing.<span class="meta mono">from apartment-lease.pdf · page 4</span>` },
+  { at: 18.7, side: 'me',  html: `send me the sprint whiteboard` },
+  { at: 19.7, side: 'bot', typing: 0.7, html: `<img src="wb.jpg"><div class="cap">Here it is — saved on 2026-06-12.</div>`, photo: true },
+  { at: 20.6, side: 'me',  html: `remind me tomorrow at 9 to call her` },
+  { at: 21.3, side: 'bot', typing: 0.5, html: `<span class="tick">⏰</span>Reminder set for <b>tomorrow, 09:00</b>.` },
 ];
+
+// Left-hand title: one block per modality while saving, so it tracks what is
+// being sent, then the recall block. Each shows from `at` until the next one.
+const COPY = [
+  { at: 4.5,  tag: '01 / SAVE · TEXT',  head: 'Text it<br>anything.',          sub: 'A fact, a decision, a passing thought. It keeps what matters.' },
+  { at: 6.5,  tag: '01 / SAVE · VOICE', head: 'Or just<br>say it.',            sub: 'Voice notes are transcribed and saved like text.' },
+  { at: 8.3,  tag: '01 / SAVE · PHOTO', head: 'Snap a<br>photo.',              sub: 'Receipts, whiteboards, documents — described and indexed.' },
+  { at: 10.1, tag: '01 / SAVE · PDF',   head: 'Forward<br>a PDF.',             sub: 'Contracts, statements, manuals. The text becomes searchable, the file is kept.' },
+  { at: 11.9, tag: '01 / SAVE · LINK',  head: 'Paste<br>a link.',              sub: 'It reads the page and saves a summary with the URL.' },
+  { at: 13.9, tag: '02 / RECALL',       head: 'Ask for it<br><span class="cyan">months later.</span>',
+    sub: 'Hybrid search finds it from a vague description, quotes the PDF and sends the photo back.' },
+];
+const COPY_END = 21.9;
+const copyEl = $('copy');
+COPY.forEach((c, i) => {
+  c.el = document.createElement('div');
+  c.el.className = 'copyBlock';
+  c.el.innerHTML = `<span class="eyebrow mono">${c.tag}</span><div class="head">${c.head}</div><div class="sub">${c.sub}</div>`;
+  c.end = i + 1 < COPY.length ? COPY[i + 1].at : COPY_END;
+  copyEl.appendChild(c.el);
+});
+function renderCopy(t) {
+  COPY.forEach((c, i) => {
+    const pin = i === 0 ? seg(t, c.at, c.at + 0.7) : seg(t, c.at, c.at + 0.4);
+    const pout = seg(t, c.end - 0.3, c.end, inOutCubic);
+    set(c.el, { opacity: pin * (1 - pout), transform: `translateY(${(1 - pin) * 20 - pout * 20}px)` });
+  });
+}
 
 const msgsEl = $('msgs');
 const items = [];
@@ -336,18 +363,17 @@ function render(t) {
   const introOut = seg(t, 3.6, 4.2, inOutCubic);
   set($('intro'), { opacity: 1 - introOut, transform: `translateY(${-introOut * 60}px) scale(${1 - introOut * 0.06})` });
 
-  // Chat card (4.3 – 21.2)
+  // Chat card (4.3 – 22.5)
   const chatIn = seg(t, 4.35, 5.05);
-  const chatOut = seg(t, 21.0, 21.6, inOutCubic);
+  const chatOut = seg(t, 21.9, 22.5, inOutCubic);
   set($('chat'), { opacity: chatIn * (1 - chatOut), transform: `translateX(${(1 - chatIn) * 80}px) translateY(${chatOut * 20}px)` });
   renderChat(t);
 
-  // Copy blocks
-  const c1in = seg(t, 4.5, 5.2), c1out = seg(t, 13.6, 14.1, inOutCubic);
-  set($('copy1'), { opacity: c1in * (1 - c1out), transform: `translateY(${(1 - c1in) * 24 - c1out * 24}px)` });
-  const c2in = seg(t, 14.0, 14.7), c2out = seg(t, 21.0, 21.5, inOutCubic);
-  set($('copy2'), { opacity: c2in * (1 - c2out), transform: `translateY(${(1 - c2in) * 24 - c2out * 24}px)` });
+  renderCopy(t);
 
+  // The scenes below are timed as written but play 0.9 s later, which made
+  // room for the PDF in the chat (so the dark scene starts at 22.2 s).
+  t -= 0.9;
   // Dark scene (21.3 – 26.8), revealed by a growing circle
   const darkR = seg(t, 21.2, 22.0, inOutCubic) * 1500;
   set($('dark'), { clipPath: `circle(${darkR}px at 640px 360px)` });
@@ -380,7 +406,7 @@ function render(t) {
   });
   const ins = seg(t, 28.3, 28.7);
   set($('install'), { opacity: ins, transform: `translateY(${(1 - ins) * 14}px)` });
-  const full = ' pip install memclaw';
+  const full = ' uv tool install memclaw';
   $('cmd').textContent = full.slice(0, Math.round(lin(t, 28.6, 29.3) * full.length));
   $('cur').style.opacity = (Math.floor(t * 2.5) % 2 === 0 || t < 29.3) ? 1 : 0;
   const gh = seg(t, 29.2, 29.7);
