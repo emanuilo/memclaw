@@ -28,12 +28,14 @@ A personal memory assistant that lives in Telegram, WhatsApp, Slack or your term
 
 ## Quick Start
 
-You need Python 3.10+, an **OpenAI API key** (embeddings, voice, link summaries) and a **Claude subscription or Anthropic API key** (or a Cursor API key).
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), an **OpenAI API key** (embeddings, voice, link summaries) and a **Claude subscription or Anthropic API key** (or a Cursor API key).
 
 ```bash
-pip install memclaw
+uv tool install memclaw
 memclaw
 ```
+
+For the Cursor backend, run `uv tool install "memclaw[cursor]"` instead.
 
 The setup wizard asks where you want to talk to Memclaw — **Telegram**, **WhatsApp**, **Slack** or **Terminal** — and asks only for the keys that choice needs. From then on, `memclaw` starts that front-end. `memclaw configure` changes it later.
 

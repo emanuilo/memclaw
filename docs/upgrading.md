@@ -26,9 +26,10 @@ The Claude and Cursor backends are packages now: `ClaudeAgentBackend` and `Curso
 ## From 2.x to 3.0
 
 ```bash
-pip install --upgrade memclaw            # or: pipx upgrade memclaw
-pip install --upgrade "memclaw[cursor]"  # with the Cursor backend
+uv tool upgrade memclaw
 ```
+
+This keeps the extras you installed with, such as `[cursor]`. If you installed 2.x with pip or pipx, uninstall it there and run `uv tool install memclaw` (or `uv tool install "memclaw[cursor]"`) instead.
 
 No config changes are needed: your `.env`, memories and index carry over as they are. What's different:
 
