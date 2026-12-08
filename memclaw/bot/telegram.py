@@ -172,26 +172,26 @@ class TelegramBot:
         message: Message,
         context: ContextTypes.DEFAULT_TYPE,
         response_text: str,
-        found_images: list[dict],
+        found_media: list[dict],
     ):
-        """Send agent response: images and PDFs first, then text."""
-        for img in found_images:
+        """Send agent response: photos and PDFs first, then text."""
+        for item in found_media:
             try:
-                if img.get("kind") == "pdf":
+                if item.get("kind") == "pdf":
                     await context.bot.send_document(
                         chat_id=message.chat_id,
-                        document=img["file_id"],
-                        filename=img.get("filename") or "document.pdf",
-                        caption=img.get("caption") or None,
+                        document=item["file_id"],
+                        filename=item.get("filename") or "document.pdf",
+                        caption=item.get("caption") or None,
                     )
                 else:
                     await context.bot.send_photo(
                         chat_id=message.chat_id,
-                        photo=img["file_id"],
-                        caption=img.get("caption") or None,
+                        photo=item["file_id"],
+                        caption=item.get("caption") or None,
                     )
             except Exception as e:
-                logger.exception(f"Failed to send file {img.get('file_id')}: {e}")
+                logger.exception(f"Failed to send file {item.get('file_id')}: {e}")
 
         if response_text:
             try:
@@ -236,7 +236,7 @@ class TelegramBot:
                 logger.debug("Status update failed: {exc}", exc=exc)
 
         try:
-            response_text, found_images = await self.inbound.ask(
+            response_text, found_media = await self.inbound.ask(
                 prompt, chat_id=str(chat_id), image=image, on_tool=on_tool,
             )
         finally:
@@ -244,7 +244,7 @@ class TelegramBot:
             if status is not None:
                 with contextlib.suppress(TelegramError):
                     await status.delete()
-        await self._send_response(message, context, response_text, found_images)
+        await self._send_response(message, context, response_text, found_media)
 
     # ── Commands ─────────────────────────────────────────────────────
 

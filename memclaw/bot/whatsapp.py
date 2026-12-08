@@ -227,8 +227,8 @@ class WhatsAppBot:
     async def _answer(
         self, cli: NewAClient, ev: MessageEv, prompt: str, *, image: tuple[bytes, str] | None = None,
     ):
-        response_text, found_images = await self.inbound.ask(prompt, chat_id=self._chat_id(ev), image=image)
-        await self._send_response(cli, ev, response_text, found_images)
+        response_text, found_media = await self.inbound.ask(prompt, chat_id=self._chat_id(ev), image=image)
+        await self._send_response(cli, ev, response_text, found_media)
 
     # ── Sending replies ──────────────────────────────────────────────
 
@@ -237,13 +237,13 @@ class WhatsAppBot:
         cli: NewAClient,
         ev: MessageEv,
         response_text: str,
-        found_images: list[dict],
+        found_media: list[dict],
     ):
-        """Send agent response: images first, then text."""
+        """Send agent response: photos and PDFs first, then text."""
         chat = ev.Info.MessageSource.Chat
 
-        for img in found_images:
-            note = await self._send_file(cli, chat, img)
+        for item in found_media:
+            note = await self._send_file(cli, chat, item)
             if note:
                 response_text = f"{response_text}\n\n{note}" if response_text else note
 
@@ -254,24 +254,24 @@ class WhatsAppBot:
                 logger.exception("Failed to send WhatsApp message: {exc}", exc=exc)
 
     @staticmethod
-    async def _send_file(cli: NewAClient, chat, img: dict) -> str:
+    async def _send_file(cli: NewAClient, chat, item: dict) -> str:
         """Send an image or PDF saved on WhatsApp. For one saved elsewhere,
         return a note to add to the reply instead."""
-        platform = img.get("platform", "telegram")
-        media_ref = img.get("media_ref") or img.get("file_id", "")
-        kind = "PDF" if img.get("kind") == "pdf" else "image"
+        platform = item.get("platform", "telegram")
+        media_ref = item.get("media_ref") or item.get("file_id", "")
+        kind = "PDF" if item.get("kind") == "pdf" else "image"
         if not (platform == "whatsapp" and media_ref and Path(media_ref).exists()):
-            desc = img.get("description", f"a {kind.lower()}")
+            desc = item.get("description", f"a {kind.lower()}")
             return f"(Found {kind}: {desc} — originally saved via {platform})"
         try:
-            if img.get("kind") == "pdf":
+            if item.get("kind") == "pdf":
                 await cli.send_document(
-                    chat, media_ref, caption=img.get("caption") or None,
-                    filename=img.get("filename") or Path(media_ref).name,
+                    chat, media_ref, caption=item.get("caption") or None,
+                    filename=item.get("filename") or Path(media_ref).name,
                     mimetype="application/pdf",
                 )
             else:
-                await cli.send_image(chat, media_ref, caption=img.get("caption") or None)
+                await cli.send_image(chat, media_ref, caption=item.get("caption") or None)
         except Exception as exc:
             logger.exception("Failed to send WhatsApp {kind}: {exc}", kind=kind, exc=exc)
         return ""

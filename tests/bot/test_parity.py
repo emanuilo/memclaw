@@ -884,7 +884,7 @@ async def test_long_reply(chat):
 # ── Where the platforms differ (kept as they are; see the docstrings) ────
 
 
-async def test_found_images(chat, tmp_path):
+async def test_found_media(chat, tmp_path):
     own = tmp_path / "own.jpg"
     own.write_bytes(b"img")
     chat.agent.reply = ("Here.", [

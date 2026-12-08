@@ -664,9 +664,9 @@ class TestImageSearchPlatform:
         await agent.index.media.store("telegram", "tg-1", "sprint planning whiteboard")
         out = await agent._tools.execute("media_search", {"query": "sprint planning whiteboard"})
         assert "id 2 " in out and "id 1 " not in out
-        assert agent._found_images == []  # searching sends nothing
+        assert agent._found_media == []  # searching sends nothing
         out = await agent._tools.execute("media_send", {"ids": [1, 2]})
-        assert [img["media_ref"] for img in agent._found_images] == ["tg-1"]
+        assert [img["media_ref"] for img in agent._found_media] == ["tg-1"]
         assert "No stored file with id 1" in out
         agent.close()
 
@@ -677,7 +677,7 @@ class TestImageSearchPlatform:
         await agent.index.media.store("telegram", "tg-id", "ID card printout")
         await agent._tools.execute("media_send", {"ids": [1, 1]})
         await agent._tools.execute("media_send", {"ids": [1, 2]})  # e.g. after a second search
-        assert [img["media_ref"] for img in agent._found_images] == ["tg-passport", "tg-id"]
+        assert [img["media_ref"] for img in agent._found_media] == ["tg-passport", "tg-id"]
         agent.close()
 
     @pytest.mark.asyncio
@@ -685,7 +685,7 @@ class TestImageSearchPlatform:
         agent = _make_agent(cfg, fake_backend, platform="telegram")
         out = await agent._tools.execute("media_send", {"ids": [99]})
         assert out == "Nothing to send. No stored file with id 99."
-        assert agent._found_images == []
+        assert agent._found_media == []
         agent.close()
 
 

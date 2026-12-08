@@ -19,14 +19,14 @@ class ToolContext:
     """The storage the tools read and write, and the chat they run for.
 
     The agent builds one and updates `chat_id` before each turn; the tools
-    queue the images to send with the reply in `found_images`.
+    queue the photos and PDFs to send with the reply in `found_media`.
     """
 
     config: MemclawConfig
     store: MemoryStore
     index: MemoryIndex
     search: HybridSearch
-    found_images: list[dict] = field(default_factory=list)
+    found_media: list[dict] = field(default_factory=list)
     # The chat platform ("telegram", ...); None in the terminal.
     platform: str | None = None
     # Only the messaging bots run reminders.

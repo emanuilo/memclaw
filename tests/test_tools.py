@@ -12,7 +12,7 @@ from memclaw.memory import SearchResult
 from memclaw.tools import ToolContext, ToolExecutor
 
 
-def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", found_images=None):
+def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", found_media=None):
     store = MagicMock()
     store.save.return_value = config.memory_dir / "memory" / "2026-01-01.md"
     index = MagicMock()
@@ -23,7 +23,7 @@ def _executor(config, *, platform="telegram", scheduler=None, chat_id="42", foun
     search.search_media = AsyncMock(return_value=[])
     executor = ToolExecutor(ToolContext(
         config=config, store=store, index=index, search=search,
-        found_images=[] if found_images is None else found_images,
+        found_media=[] if found_media is None else found_media,
         platform=platform, scheduler=scheduler, chat_id=chat_id,
     ))
     return executor, store, index, search
@@ -128,7 +128,7 @@ class TestImageTools:
     @pytest.mark.asyncio
     async def test_image_send(self, config):
         found: list[dict] = [{"id": 1}]
-        executor, _, index, _ = _executor(config, found_images=found)
+        executor, _, index, _ = _executor(config, found_media=found)
         index.media.get.return_value = [{"id": 1}, {"id": 2}]
         out = await executor.execute("media_send", {"ids": ["1", 2, 5, 4]})
         index.media.get.assert_called_once_with([1, 2, 5, 4], platform="telegram")

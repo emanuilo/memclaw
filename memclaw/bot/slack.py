@@ -207,8 +207,8 @@ class SlackBot:
         await self._answer(thread, intake.prompt or "")
 
     async def _answer(self, thread: _Thread, prompt: str, *, image: tuple[bytes, str] | None = None):
-        response_text, found_images = await self.inbound.ask(prompt, chat_id=thread.channel, image=image)
-        await self._send_response(thread, response_text, found_images)
+        response_text, found_media = await self.inbound.ask(prompt, chat_id=thread.channel, image=image)
+        await self._send_response(thread, response_text, found_media)
 
     # ── Slack API helpers ────────────────────────────────────────────
 
@@ -231,15 +231,15 @@ class SlackBot:
             logger.exception("Failed to download Slack file: {exc}", exc=exc)
             return None
 
-    async def _upload_and_share_image(
-        self, thread: _Thread, image_path: str, caption: str | None = None,
+    async def _upload_and_share_file(
+        self, thread: _Thread, file_path: str, caption: str | None = None,
         filename: str | None = None,
     ):
         """Upload a local image or PDF to Slack and share it in a channel,
         under *filename* (the name it was received with) when known."""
-        path = Path(image_path)
+        path = Path(file_path)
         if not path.exists():
-            logger.error("Image file not found for Slack upload: {p}", p=image_path)
+            logger.error("File not found for Slack upload: {p}", p=file_path)
             return
 
         try:
@@ -252,24 +252,24 @@ class SlackBot:
             )
             logger.debug("Uploaded image to Slack: {r}", r=result.get("ok"))
         except Exception as exc:
-            logger.exception("Failed to upload image to Slack: {exc}", exc=exc)
+            logger.exception("Failed to upload file to Slack: {exc}", exc=exc)
 
-    async def _send_response(self, thread: _Thread, response_text: str, found_images: list[dict]):
-        """Send agent response: images first, then text."""
-        for img in found_images:
-            platform = img.get("platform", "telegram")
-            media_ref = img.get("media_ref") or img.get("file_id", "")
-            caption = img.get("caption") or None
-            kind = "PDF" if img.get("kind") == "pdf" else "image"
+    async def _send_response(self, thread: _Thread, response_text: str, found_media: list[dict]):
+        """Send agent response: photos and PDFs first, then text."""
+        for item in found_media:
+            platform = item.get("platform", "telegram")
+            media_ref = item.get("media_ref") or item.get("file_id", "")
+            caption = item.get("caption") or None
+            kind = "PDF" if item.get("kind") == "pdf" else "image"
 
             if platform == "slack":
-                await self._upload_and_share_image(
-                    thread, media_ref, caption, filename=img.get("filename"),
+                await self._upload_and_share_file(
+                    thread, media_ref, caption, filename=item.get("filename"),
                 )
             else:
                 # For images from other platforms (e.g. Telegram file_ids),
                 # include a note in the text response
-                desc = img.get("description", f"a {kind.lower()}")
+                desc = item.get("description", f"a {kind.lower()}")
                 note = f"_(Found {kind}: {desc} -- originally saved via {platform})_"
                 response_text = f"{response_text}\n\n{note}" if response_text else note
 

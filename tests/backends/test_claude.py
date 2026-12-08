@@ -208,7 +208,7 @@ def _executor(cfg):
 
     return ToolExecutor(ToolContext(
         config=cfg, store=MagicMock(), index=MagicMock(),
-        search=MagicMock(), found_images=[], platform="test",
+        search=MagicMock(), found_media=[], platform="test",
     ))
 
 
