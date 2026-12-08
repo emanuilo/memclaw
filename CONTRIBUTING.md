@@ -7,13 +7,11 @@ Thanks for your interest in contributing! Here's how to get started.
 ```bash
 git clone https://github.com/emanuilo/memclaw.git
 cd memclaw
-python -m venv .venv
+uv sync --extra dev --group shape
 source .venv/bin/activate
-pip install -U pip
-pip install -e ".[dev]" --group shape
 ```
 
-(`--group shape` adds the code-shape checks, see [Code Shape](#code-shape). It needs pip 25.1+ and Python 3.11.4+. With uv: `uv sync --extra dev --group shape`.)
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). `uv sync` creates `.venv` and installs memclaw in editable mode. `--group shape` adds the code-shape checks (see [Code Shape](#code-shape)), which need Python 3.11.4+.
 
 Copy the environment template and fill in your keys:
 

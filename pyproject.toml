@@ -66,8 +66,7 @@ dev = [
 
 # Development-only groups (PEP 735). Unlike the extras above they are not part
 # of the published package metadata, so they may use a git URL (PyPI rejects
-# those in extras). Install with `pip install -e ".[dev]" --group shape`
-# (pip >= 25.1) or `uv sync --extra dev --group shape`.
+# those in extras). Install with `uv sync --extra dev --group shape`.
 [dependency-groups]
 # code-shape-kit: the `code-shape` checks (CI and pre-commit hooks). It needs
 # Python 3.11.4+ while memclaw also supports 3.10, hence the marker.

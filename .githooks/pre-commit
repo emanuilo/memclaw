@@ -23,8 +23,6 @@ else
     {
         echo "Commit blocked: code-shape (code-shape-kit) is not installed. Install it with"
         echo "  uv sync --extra dev --group shape"
-        echo "or, in your virtualenv:"
-        echo '  pip install -e ".[dev]" --group shape    (pip >= 25.1, Python >= 3.11)'
     } >&2
     exit 1
 fi
