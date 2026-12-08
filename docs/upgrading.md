@@ -1,5 +1,25 @@
 # Upgrading
 
+## How to upgrade
+
+**Installed with uv:**
+
+```bash
+uv tool upgrade memclaw
+```
+
+This keeps the extras you installed with, such as `[cursor]`.
+
+**Installed with pip or pipx:** `uv tool upgrade` doesn't see that copy. Uninstall it where you installed it, then install with uv:
+
+```bash
+pip uninstall memclaw     # or: pipx uninstall memclaw
+uv tool install memclaw   # or: uv tool install "memclaw[cursor]"
+which -a memclaw          # should print one path
+```
+
+If `which -a` still prints more than one path, the old copy is still installed; remove it before running `memclaw`.
+
 ## PDFs in chat, and Memclaw's rules out of AGENTS.md (next release)
 
 No config changes are needed. What happens on the first start:
@@ -25,11 +45,7 @@ The Claude and Cursor backends are packages now: `ClaudeAgentBackend` and `Curso
 
 ## From 2.x to 3.0
 
-```bash
-uv tool upgrade memclaw
-```
-
-This keeps the extras you installed with, such as `[cursor]`. If you installed 2.x with pip or pipx, uninstall it there and run `uv tool install memclaw` (or `uv tool install "memclaw[cursor]"`) instead.
+Upgrade as described in [How to upgrade](#how-to-upgrade). If you installed 2.x with pip or pipx, follow the pip/pipx steps there.
 
 No config changes are needed: your `.env`, memories and index carry over as they are. What's different:
 
