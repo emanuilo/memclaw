@@ -11,7 +11,7 @@ A personal memory assistant that lives in Telegram, WhatsApp, Slack or your term
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-<a href="docs/assets/memclaw-demo.mp4"><img src="docs/assets/memclaw-demo.webp" alt="Memclaw in 30 seconds: save a note, voice memo, photo and link in a chat, ask for them months later, and how the memory layers work" width="800"></a>
+<a href="docs/assets/memclaw-demo.mp4"><img src="docs/assets/memclaw-demo.webp" alt="Memclaw in 30 seconds: send a note, voice memo, photo, PDF and link in a chat, ask for them months later, and see how notes are searched and distilled" width="800"></a>
 
 </div>
 
@@ -19,7 +19,7 @@ A personal memory assistant that lives in Telegram, WhatsApp, Slack or your term
 
 ## Why Memclaw
 
-- **It finds things you only half remember.** Hybrid vector + keyword search, so *"that restaurant Alex mentioned"* works without the exact words. Photos, voice notes and links are searchable too.
+- **It finds things you only half remember.** Hybrid vector + keyword search, so *"that restaurant Alex mentioned"* works without the exact words. Photos, voice notes, PDFs and links are searchable too.
 - **It lives where you already type.** Telegram, WhatsApp (your personal account — no Meta Business setup, no webhooks, no public server), Slack, or the terminal. No new app to open.
 - **Your memories are files you own.** Plain Markdown in `~/.memclaw/` — read them, edit them, grep them, put them in git. SQLite is just the index.
 - **It runs on the Claude plan you already pay for.** Use a Claude Pro/Max/Team subscription, or an API key, or Cursor.

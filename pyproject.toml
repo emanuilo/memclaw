@@ -139,7 +139,8 @@ fan_out = 8
 "memclaw/memory/vault.py:MemoryVault.sync_or_warn" = "Startup index sync is optional (e.g. offline); warn and let the bot start."
 
 [tool.shape.extra_args]
-# - dev tools live in the `dev` extra; docs/ holds a demo-capture script.
+# - dev tools live in the `dev` extra; docs/ is skipped so local-only tooling
+#   there (the demo-video generator) isn't checked.
 # - aiohttp is never imported by memclaw, but slack_bolt.async_app (Slack) needs
 #   it at runtime and slack-bolt doesn't declare it.
 deptry = ["--optional-dependencies-dev-groups", "dev", "--extend-exclude", "docs", "--per-rule-ignores", "DEP002=aiohttp"]
