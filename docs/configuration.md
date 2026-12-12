@@ -33,7 +33,7 @@ Each chat keeps one Claude Code process running and reuses it, so replies don't 
 
 ### Cursor
 
-Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `pip install 'memclaw[cursor]'`.
+Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool install "memclaw[cursor]"`.
 
 - Generate an API key from the Cursor Dashboard → Integrations (or a team service account key).
 - The wizard prompts for `CURSOR_API_KEY` and an optional `CURSOR_MODEL` (defaults to `composer-2.5`).
