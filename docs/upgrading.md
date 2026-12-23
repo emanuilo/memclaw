@@ -24,7 +24,7 @@ If `which -a` still prints more than one path, the old copy is still installed; 
 
 Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories and index carry over as they are.
 
-**Slack: check `SLACK_ALLOWED_USERS` first.** If it's empty, the bot now answers nobody (it used to answer everyone). List the Slack user IDs that may use it, in `~/.memclaw/.env` or through `memclaw configure`. The bot warns at start when the list is empty. `SLACK_ALLOWED_CHANNELS` can stay empty: the allowed users can then use the bot in any channel and in DMs.
+**Slack: check `SLACK_ALLOWED_USERS` first.** If it's empty, the bot now answers nobody (it used to answer everyone). List the Slack user IDs that may use it, in `~/.memclaw/.env` or through `memclaw configure`. With Docker, set it in the compose `.env` and run `docker compose up -d`: a variable passed in from the environment, even an empty one, wins over `~/.memclaw/.env`. The bot warns at start when the list is empty. `SLACK_ALLOWED_CHANNELS` can stay empty: the allowed users can then use the bot in any channel and in DMs.
 
 ### What happens on the first start
 
@@ -33,13 +33,17 @@ Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories
 - The agent's `image_search` / `image_send` tools are now `media_search` / `media_send` (they find and send photos and PDFs). `image_save` is unchanged. Old tool names left in your AGENTS.md are ignored in favour of the real tool list.
 - Each chat starts a fresh conversation once (the system prompt changed). Memories are not affected.
 
+### Going back to 3.x
+
+Back up `~/.memclaw/` before you upgrade, and restore that copy if you go back. Without a backup, 3.x won't see your stored photos, and its agent runs without its rules until you put your old AGENTS.md back from `~/.memclaw/.history/AGENTS-<date>.md`.
+
 ### Library and custom backends
 
-Nothing here affects the `memclaw` command or your `.env`. `MemclawConfig`'s settings moved into groups: `MemclawConfig(openai_api_key="k")` is now `MemclawConfig(openai=OpenAISettings(api_key="k"))`, and `config.slack_bot_token` is `config.slack.bot_token`, `config.mmr_lambda` is `config.memory.mmr_lambda`, and so on. `memory_dir`, `agent_backend` and `platform` stay where they were. See [Using Memclaw as a Library](library.md).
+Nothing here affects the `memclaw` command or your `.env`. `MemclawConfig`'s settings moved into groups: `MemclawConfig(openai_api_key="k")` is now `MemclawConfig(openai=OpenAISettings(api_key="k"))`, and `config.slack_bot_token` is `config.slack.bot_token`, `config.mmr_lambda` is `config.memory.mmr_lambda`, and so on. The names that don't follow that pattern: `anthropic_api_key` is `claude.api_key`, `claude_code_oauth_token` is `claude.oauth_token`, `mcp_http_port` is `cursor.mcp_http_port`, and `allowed_user_ids` is `telegram.allowed_user_ids`. `embedding_dim` is gone. `memory_dir`, `agent_backend` and `platform` stay where they were. See [Using Memclaw as a Library](library.md).
 
-The store, index and search moved into the `memclaw.memory` package: `from memclaw.store import MemoryStore`, `from memclaw.index import MemoryIndex` and `from memclaw.search import HybridSearch, SearchResult` are now `from memclaw.memory import MemoryStore, MemoryIndex, HybridSearch, SearchResult`. They work as before.
+The store, index and search moved into the `memclaw.memory` package: `from memclaw.store import MemoryStore`, `from memclaw.index import MemoryIndex` and `from memclaw.search import HybridSearch, SearchResult` are now `from memclaw.memory import MemoryStore, MemoryIndex, HybridSearch, SearchResult`. Saving, indexing and searching notes work as before. `HybridSearch.search_images` is now `search_media` (photos and PDFs), `MemoryIndex.openai` is Memclaw's own `OpenAIClient` instead of the SDK's client, and `MemoryStore.get_all_content`, `MemoryIndex.chunk_text`, `MemoryIndex.store_telegram_image` and `MemoryIndex.search_telegram_images` are gone.
 
-A custom agent backend's `run_turn` now takes `run_turn(request, tool_executor)`, where `request` is a `memclaw.backends.TurnRequest` holding the fields that used to be keyword arguments (`system_prompt`, `context`, `user_message`, `session_key`, `resume_session_id`, ...). `ModelInfo` lives in `memclaw.backends.model_selection`.
+A custom agent backend's `run_turn` now takes `run_turn(request, tool_executor)`, where `request` is a `memclaw.backends.TurnRequest` holding the fields that used to be keyword arguments (`system_prompt`, `context`, `user_message`, `session_key`, `resume_session_id`, ...). `wizard_setup` gets `config=` (the active `MemclawConfig`) instead of `memory_dir=`, and `run_one_shot` must raise when the call fails instead of returning the error as text. `ModelInfo` lives in `memclaw.backends.model_selection`.
 
 The Claude and Cursor backends are packages now: `ClaudeAgentBackend` and `CursorAgentBackend` import from `memclaw.backends` (or `memclaw.backends.claude` / `memclaw.backends.cursor`) as before. Their internal modules moved inside: `memclaw.backends.claude_models` is `memclaw.backends.claude.models`, `memclaw.backends.cursor_hooks` is `memclaw.backends.cursor.hooks`, and `memclaw.backends.cursor_sdk_adapter` is `memclaw.backends.cursor.sdk_adapter`.
 
