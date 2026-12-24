@@ -20,7 +20,7 @@ which -a memclaw          # should print one path
 
 If `which -a` still prints more than one path, the old copy is still installed; remove it before running `memclaw`.
 
-## From 3.x to 4.0
+## From 3.0 to 3.1
 
 Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories and index carry over as they are.
 
@@ -33,9 +33,9 @@ Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories
 - The agent's `image_search` / `image_send` tools are now `media_search` / `media_send` (they find and send photos and PDFs). `image_save` is unchanged. Old tool names left in your AGENTS.md are ignored in favour of the real tool list.
 - Each chat starts a fresh conversation once (the system prompt changed). Memories are not affected.
 
-### Going back to 3.x
+### Going back to 3.0
 
-Back up `~/.memclaw/` before you upgrade, and restore that copy if you go back. Without a backup, 3.x won't see your stored photos, and its agent runs without its rules until you put your old AGENTS.md back from `~/.memclaw/.history/AGENTS-<date>.md`.
+Back up `~/.memclaw/` before you upgrade, and restore that copy if you go back. Without a backup, 3.0 won't see your stored photos, and its agent runs without its rules until you put your old AGENTS.md back from `~/.memclaw/.history/AGENTS-<date>.md`.
 
 ### Library and custom backends
 
@@ -53,7 +53,7 @@ The Claude and Cursor backends are packages now: `ClaudeAgentBackend` and `Curso
 
 Other modules that moved: `memclaw.bot.handlers` (`MessageHandlers`) is `memclaw.bot.telegram` (`TelegramBot`), `memclaw.bot.slack_handlers` (`SlackHandlers`) is `memclaw.bot.slack` (`SlackBot`), `memclaw.bot.whatsapp_handlers` is `memclaw.bot.whatsapp`, `memclaw.bot.link_processor` is `memclaw.bot.links`, `memclaw.prompts` is `memclaw.terminal_input`, `memclaw.memory_refs` is `memclaw.memory.refs`, and `memclaw.openai_health` is part of `memclaw.openai_client`.
 
-The full list of changes is in the [v4.0.0 release notes](releases/v4.0.0.md).
+The full list of changes is in the [v3.1.0 release notes](releases/v3.1.0.md).
 
 ## From 2.x to 3.0
 
