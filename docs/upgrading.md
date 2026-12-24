@@ -22,7 +22,7 @@ If `which -a` still prints more than one path, the old copy is still installed; 
 
 ## From 3.0 to 3.1
 
-Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories and index carry over as they are.
+Stop the bot, back up `~/.memclaw/`, upgrade as described in [How to upgrade](#how-to-upgrade), then start the bot again. Don't leave a 3.0 bot running: any 3.1 command, even `memclaw status`, changes the database it is using. Your `.env`, memories and index carry over as they are.
 
 **Slack: check `SLACK_ALLOWED_USERS` first.** If it's empty, the bot now answers nobody (it used to answer everyone). List the Slack user IDs that may use it, in `~/.memclaw/.env` or through `memclaw configure`. With Docker, set it in the compose `.env` and run `docker compose up -d`: a variable passed in from the environment, even an empty one, wins over `~/.memclaw/.env`. The bot warns at start when the list is empty. `SLACK_ALLOWED_CHANNELS` can stay empty: the allowed users can then use the bot in any channel and in DMs.
 
@@ -35,7 +35,7 @@ Upgrade as described in [How to upgrade](#how-to-upgrade). Your `.env`, memories
 
 ### Going back to 3.0
 
-Back up `~/.memclaw/` before you upgrade, and restore that copy if you go back. Without a backup, 3.0 won't see your stored photos, and its agent runs without its rules until you put your old AGENTS.md back from `~/.memclaw/.history/AGENTS-<date>.md`.
+Stop the bot and restore the `~/.memclaw/` copy you made before upgrading. That copy has nothing saved since then, so first set aside the newer daily notes (`memory/*.md`) and any files of your own, and put them back afterwards; reminders, photos and PDFs added on 3.1 are lost. Without a backup, 3.0 won't see your stored photos, and its agent runs without its rules until you put your old AGENTS.md back from `~/.memclaw/.history/AGENTS-<date>.md`.
 
 ### Library and custom backends
 
