@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...config import process_environment
+from ..base import OneShotTask
 from .models import SDK_EFFORT_LEVELS
 
 if TYPE_CHECKING:
@@ -17,6 +18,11 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 # Memory consolidation: rare and one-shot, so a stronger model is worth it.
 DEFAULT_CONSOLIDATION_MODEL = "claude-opus-5-5"
 DEFAULT_CONSOLIDATION_EFFORT = "medium"
+
+# Link summaries: a few words about one page, while the user waits for the
+# reply, so they don't follow the chat model.
+LINK_SUMMARY_MODEL = "claude-sonnet-5-5"
+LINK_SUMMARY_EFFORT = "low"
 
 # Used when CLAUDE_EFFORT is unset and the default model runs, and
 # preselected in the wizard for any model that supports effort at all.
@@ -73,6 +79,13 @@ def resolve_consolidation(config: "MemclawConfig") -> tuple[str, str | None]:
     if model == DEFAULT_CONSOLIDATION_MODEL:
         return model, DEFAULT_CONSOLIDATION_EFFORT
     return model, None
+
+
+def resolve_one_shot(config: "MemclawConfig", task: OneShotTask) -> tuple[str, str | None]:
+    """(model, effort) for a one-shot call."""
+    if task == "link_summary":
+        return LINK_SUMMARY_MODEL, LINK_SUMMARY_EFFORT
+    return resolve_consolidation(config)
 
 
 def fit_effort(levels: list[str], preferred: str) -> str | None:

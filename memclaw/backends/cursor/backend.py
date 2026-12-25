@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from loguru import logger
 
 from ...config import set_environment
-from ..base import TurnRequest, TurnResult
+from ..base import OneShotTask, TurnRequest, TurnResult
 from ..mcp_bridge import HttpMcpServer, mcp_servers_for
 from ..model_selection import ModelInfo, ModelSelectionMixin
 from .agents import (
@@ -25,7 +25,7 @@ from .agents import (
     prompt_once,
 )
 from .bridge import CursorBridge, bridge_failed
-from .configure import ask_cursor_settings, install_hooks
+from .configure import ask_cursor_settings, install_hooks, require_hooks
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -150,8 +150,7 @@ class CursorAgentBackend(ModelSelectionMixin):
         for session in list(self._sessions.values()):
             await session.close()
         self._sessions.clear()
-        if self._bridge.client is not None:
-            await self._bridge.drop(self._bridge.client)
+        await self._bridge.close()
         await self._mcp_server.stop()
 
     async def _ensure_mcp_server(self, tool_executor: "ToolExecutor") -> None:
@@ -255,11 +254,17 @@ class CursorAgentBackend(ModelSelectionMixin):
 
     # -- Runtime -----------------------------------------------------------
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
+    async def run_one_shot(
+        self, *, task: OneShotTask, system_prompt: str, user_message: str,
+    ) -> str:
         from cursor_sdk import CursorAgentError  # optional dependency (cursor-sdk)
 
         if not self._api_key:
             raise RuntimeError("CURSOR_API_KEY is not configured")
+        # Cursor's built-in tools (shell, files, web) are switched off only by
+        # the hooks, and a web page may try to make the agent use them.
+        if task == "link_summary":
+            require_hooks(self.config.memory_dir)
 
         prompt = build_combined_prompt(
             system_prompt=system_prompt,

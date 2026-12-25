@@ -39,7 +39,7 @@ class _OneShotBackend:
     def is_configured(cls, config):
         return True
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
+    async def run_one_shot(self, *, task: str, system_prompt: str, user_message: str) -> str:
         return "# Personal Memory\n\n## Key Facts\n- Consolidated\n\n## Index\n"
 
 

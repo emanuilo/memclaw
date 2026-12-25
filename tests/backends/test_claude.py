@@ -175,7 +175,7 @@ class TestRunOneShot:
         ctx_factory, client = _mock_sdk_client("hello world")
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             text = await backend.run_one_shot(
-                system_prompt="be nice", user_message="hi",
+                task="consolidation", system_prompt="be nice", user_message="hi",
             )
         assert text == "hello world"
         # The user message reached the SDK exactly once.
@@ -192,7 +192,7 @@ class TestRunOneShot:
         )
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             with pytest.raises(RuntimeError, match="Connection refused"):
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
     @pytest.mark.asyncio
     async def test_error_result_raises(self, claude_config):
@@ -200,7 +200,7 @@ class TestRunOneShot:
         ctx_factory, _client = _mock_sdk_client("partial", is_error=True)
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             with pytest.raises(RuntimeError):
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
 
 def _executor(cfg):
@@ -694,7 +694,7 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         assert seen["options"].model == "claude-opus-5"
         assert seen["options"].effort == "max"
@@ -714,10 +714,24 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         assert seen["options"].model == "claude-opus-5-5"
         assert seen["options"].effort == "medium"
+
+    @pytest.mark.asyncio
+    async def test_link_summaries_run_on_sonnet_whatever_the_other_models(self, claude_config):
+        cfg = claude_config(oauth="x")
+        cfg.claude.model = "claude-opus-5"
+        cfg.claude.effort = "max"
+        cfg.claude.consolidation_model = "claude-opus-5"
+        ctx_factory, _client = _mock_sdk_client("ok")
+        with patch(_SDK_CLIENT, side_effect=ctx_factory) as sdk:
+            await ClaudeAgentBackend(cfg).run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u")
+        options = sdk.call_args.kwargs["options"]
+        assert (options.model, options.effort) == ("claude-sonnet-5-5", "low")
+        assert options.tools == [] and not options.mcp_servers  # the page can't use any tool
 
     @pytest.mark.asyncio
     async def test_one_shot_uses_the_fast_options(self, claude_config):
@@ -731,7 +745,7 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         options = seen["options"]
         assert options.setting_sources == []
@@ -1116,10 +1130,10 @@ class TestReplyReading:
             _result_message(result="ignored"),
         ])
         with patch(_SDK_CLIENT, return_value=client):
-            assert await backend.run_one_shot(system_prompt="s", user_message="u") == "ab"
+            assert await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u") == "ab"
         client = _ScriptedClient([_result_message(result="from result")])
         with patch(_SDK_CLIENT, return_value=client):
-            assert await backend.run_one_shot(system_prompt="s", user_message="u") == "from result"
+            assert await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u") == "from result"
 
     @pytest.mark.asyncio
     async def test_one_shot_errors(self, claude_config):
@@ -1132,10 +1146,10 @@ class TestReplyReading:
         ])
         with patch(_SDK_CLIENT, return_value=client):
             with pytest.raises(RuntimeError) as err:
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
         assert str(err.value) == f"Claude one-shot failed (rate_limit): {'E' * 200}"
         client = _ScriptedClient([_result_message(is_error=True, subtype="error_max_turns")])
         with patch(_SDK_CLIENT, return_value=client):
             with pytest.raises(RuntimeError) as err:
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
         assert str(err.value) == "Claude one-shot failed (error_max_turns): "

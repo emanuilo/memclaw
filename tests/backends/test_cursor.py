@@ -37,7 +37,7 @@ from memclaw.backends.cursor.sdk_adapter import (
     record_interaction_usage,
 )
 from memclaw.backends.mcp_bridge import HttpMcpServer
-from memclaw.backends.cursor.hooks import cursor_hooks_installed
+from memclaw.backends.cursor.hooks import cursor_hooks_installed, ensure_cursor_hooks
 from memclaw.config import ClaudeSettings, CursorSettings, MemclawConfig, OpenAISettings
 
 
@@ -481,8 +481,8 @@ class TestCursorAgentBackendRuns:
         with _patched(backend, client), patch(
             "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
         ) as mock_prompt:
-            mock_prompt.return_value = SimpleNamespace(result="Hello from Cursor")
-            text = await backend.run_one_shot(system_prompt="System", user_message="User")
+            mock_prompt.return_value = SimpleNamespace(result="Hello from Cursor", status="finished")
+            text = await backend.run_one_shot(task="consolidation", system_prompt="System", user_message="User")
 
         assert text == "Hello from Cursor"
         mock_prompt.assert_awaited_once()
@@ -499,15 +499,58 @@ class TestCursorAgentBackendRuns:
         with _patched(backend, client), patch(
             "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
         ) as mock_prompt:
-            mock_prompt.return_value = SimpleNamespace(result="")
+            mock_prompt.return_value = SimpleNamespace(result="", status="finished")
             with pytest.raises(RuntimeError, match="no text"):
-                await backend.run_one_shot(system_prompt="S", user_message="U")
+                await backend.run_one_shot(task="consolidation", system_prompt="S", user_message="U")
+
+    @pytest.mark.asyncio
+    async def test_link_summary_runs_on_the_chat_model_once_the_hooks_are_ready(self, tmp_path):
+        backend = _backend(tmp_path, cursor_model="composer-3")
+        ensure_cursor_hooks(backend.config.memory_dir)
+        with _patched(backend, _make_client()), patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
+        ) as mock_prompt:
+            mock_prompt.return_value = SimpleNamespace(result="A post.", status="finished")
+            assert await backend.run_one_shot(
+                task="link_summary", system_prompt="S", user_message="page") == "A post."
+        options = mock_prompt.await_args.args[1]
+        assert options.model.id == "composer-3"
+        assert not options.mcp_servers
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("missing", ["all", "hooks.json", "hooks/hook_policy.json"])
+    async def test_link_summary_is_refused_without_the_hooks(self, tmp_path, missing):
+        """Cursor's built-in tools are blocked only by the hooks, so the page
+        text never reaches a model that could still use them."""
+        backend = _backend(tmp_path)
+        if missing != "all":
+            ensure_cursor_hooks(backend.config.memory_dir)
+            (backend.config.memory_dir / ".cursor" / missing).unlink()
+        with _patched(backend, _make_client()) as launch, patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
+        ) as mock_prompt:
+            with pytest.raises(RuntimeError, match="hooks are not ready"):
+                await backend.run_one_shot(task="link_summary", system_prompt="S", user_message="page")
+        launch.assert_not_awaited()
+        mock_prompt.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", ["error", "cancelled", "expired"])
+    async def test_a_run_that_did_not_finish_raises(self, tmp_path, status):
+        """Its text is an error or half an answer, never a result."""
+        backend = _backend(tmp_path)
+        with _patched(backend, _make_client()), patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock,
+            return_value=SimpleNamespace(result="Usage limit reached", status=status),
+        ):
+            with pytest.raises(RuntimeError, match=status):
+                await backend.run_one_shot(task="consolidation", system_prompt="S", user_message="U")
 
     @pytest.mark.asyncio
     async def test_run_one_shot_missing_key_raises(self, tmp_path):
         backend = CursorAgentBackend(_make_config(tmp_path))
         with pytest.raises(RuntimeError, match="CURSOR_API_KEY"):
-            await backend.run_one_shot(system_prompt="S", user_message="U")
+            await backend.run_one_shot(task="consolidation", system_prompt="S", user_message="U")
 
     @pytest.mark.asyncio
     async def test_launch_runs_bridge_in_memory_dir(self, tmp_path):
@@ -807,6 +850,37 @@ class TestBridgeRobustness:
         with patch.object(backend._bridge, "launch", new_callable=AsyncMock, side_effect=[alive]):
             assert await backend._bridge.get() is alive
             assert await backend._bridge.get() is alive
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("next_step", ["get", "close"])
+    async def test_a_caller_that_gives_up_does_not_orphan_the_launch(self, tmp_path, next_step):
+        bridge = _backend(tmp_path)._bridge
+        client, started = _make_client(), asyncio.Event()
+
+        async def slow_launch():
+            await started.wait()
+            return client
+
+        with patch.object(bridge, "launch", side_effect=slow_launch) as launch:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(bridge.get(), 0.01)
+            started.set()
+            if next_step == "get":
+                assert await bridge.get() is client
+            else:
+                await bridge.close()
+                client.aclose.assert_awaited_once()
+        launch.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_launch_is_tried_again(self, tmp_path):
+        bridge = _backend(tmp_path)._bridge
+        client = _make_client()
+        with patch.object(bridge, "launch", new_callable=AsyncMock,
+                          side_effect=[RuntimeError("no node"), client]):
+            with pytest.raises(RuntimeError, match="no node"):
+                await bridge.get()
+            assert await bridge.get() is client
 
     def test_timeout_is_not_a_dead_bridge(self):
         from memclaw.backends.cursor.bridge import bridge_failed

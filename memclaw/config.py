@@ -98,7 +98,7 @@ class Settings:
 
 @dataclass
 class OpenAISettings(Settings):
-    # Embeddings, link summaries, image descriptions and voice transcription.
+    # Embeddings and voice transcription.
     api_key: str = setting(
         "OPENAI_API_KEY", secret=True, required=True,
         prompt="OpenAI API key (for embeddings + voice transcription)",

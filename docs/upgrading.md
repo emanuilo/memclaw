@@ -20,6 +20,12 @@ which -a memclaw          # should print one path
 
 If `which -a` still prints more than one path, the old copy is still installed; remove it before running `memclaw`.
 
+## After 3.1
+
+**Link summaries** are written by your agent backend instead of OpenAI: the text of the pages you link to now goes to Anthropic or Cursor, and counts toward that plan or API key. There is nothing to set.
+
+**A custom agent backend's** `run_one_shot` now also gets `task`: `"consolidation"` or `"link_summary"`. Use it to pick a model. A `"link_summary"` message holds the text of a web page, so raise if you can't be sure the call has no tools; the link then has no summary.
+
 ## From 3.0 to 3.1
 
 Stop the bot, back up `~/.memclaw/`, upgrade as described in [How to upgrade](#how-to-upgrade), then start the bot again. Don't leave a 3.0 bot running: any 3.1 command, even `memclaw status`, changes the database it is using. Your `.env`, memories and index carry over as they are.

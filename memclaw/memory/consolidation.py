@@ -18,7 +18,7 @@ import re
 import time
 from datetime import date
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from loguru import logger
 
@@ -125,7 +125,9 @@ class OneShotBackend(Protocol):
     """What consolidation needs from the agent backend: one tool-free call
     that returns the reply text, or raises if the call failed."""
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str: ...
+    async def run_one_shot(
+        self, *, task: Literal["consolidation"], system_prompt: str, user_message: str,
+    ) -> str: ...
 
 
 def _strip_fence(text: str) -> str:
@@ -207,6 +209,7 @@ class Consolidator:
 
         existing_memory = self._store.read_file(self.config.memory_file)
         result_text = _strip_fence(await self._backend.run_one_shot(
+            task="consolidation",
             system_prompt=_CONSOLIDATION_PROMPT,
             user_message=self._message(today, daily_text, existing_memory),
         ))
