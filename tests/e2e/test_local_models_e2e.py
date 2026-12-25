@@ -1,6 +1,6 @@
 """The real local models: search across languages, and voice input.
 
-Downloads 1.3 GB on the first run. Set MEMCLAW_E2E_MODELS to a memory dir
+Downloads 1.4 GB on the first run. Set MEMCLAW_E2E_MODELS to a memory dir
 whose .models/ to use (and fill) instead of a temporary one."""
 from __future__ import annotations
 
@@ -67,11 +67,11 @@ async def test_search_finds_meaning_across_languages(tmp_path: Path, models_dir:
 
 @pytest.mark.asyncio
 async def test_the_end_of_a_long_text_counts(models_dir: Path):
-    """2,000 words, far over what the model reads at once: two texts that
+    """4,000 words, far over what the model reads at once: two texts that
     differ only in their last sentence don't get the same vector."""
-    filler = "We talked about the weather and the garden. " * 250
+    filler = "We talked about the weather and the garden. " * 500
     first, second = await LocalModels(models_dir).embed(
-        [f"passage: {filler}{end}" for end in ("Mum is allergic to penicillin.", "The car is red.")])
+        [f"{filler}{end}" for end in ("Mum is allergic to penicillin.", "The car is red.")])
     assert first != second
 
 

@@ -155,7 +155,7 @@ Retrieval is how long-term memory becomes useful. When the agent needs to find s
 
 Every search combines two strategies:
 
-- **Vector search (70% weight):** Each memory chunk has an embedding vector (from OpenAI's `text-embedding-3-small`, or `multilingual-e5-small` on this computer). The query is embedded too, and cosine similarity finds the semantically closest chunks. This catches meaning even when the words are different — searching "canine" finds "my dog Max".
+- **Vector search (70% weight):** Each memory chunk has an embedding vector (from OpenAI's `text-embedding-3-small`, or `bge-m3` on this computer). The query is embedded too, and cosine similarity finds the semantically closest chunks. This catches meaning even when the words are different — searching "canine" finds "my dog Max".
 - **Keyword search (30% weight):** SQLite FTS5 with BM25 scoring. This catches exact matches that vector search might miss — searching "2025-03-01" finds entries with that literal date.
 
 The keyword query is built from the message, not passed to FTS5 as-is: each word is quoted (so punctuation like `What's` or `INV-48213` can't break the query syntax), very common words are dropped, and the rest are OR-ed, so BM25 ranks chunks by how many — and how rare — the matching words are.

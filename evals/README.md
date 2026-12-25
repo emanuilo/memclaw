@@ -32,8 +32,9 @@ bootstrap over the notes, for that number).
 | Download | 487 MB | none | 587 MB |
 | Time to embed a question | 8 ms | 170 ms | 18 ms |
 
-e5-small is `multilingual-e5-small`, as Memclaw runs it (`memclaw/local_models.py`);
-OpenAI is `text-embedding-3-small`; bge-m3 is the int8 file of `Xenova/bge-m3` (MIT).
+bge-m3 is the int8 file of `Xenova/bge-m3` (MIT), as Memclaw runs it
+(`memclaw/local_models.py`); OpenAI is `text-embedding-3-small`; e5-small is
+`multilingual-e5-small`, the local model before this eval.
 
 Other local models (`candidates.py`), on six of the searches. They read a text only up
 to their limit, which matters for minilm: 128 tokens, so it misses the end of long passages.
@@ -54,7 +55,7 @@ From the repo's root:
 ```bash
 export OPENAI_API_KEY=...
 python -m evals.embeddings run openai out
-python -m evals.embeddings run e5-small out      # about 6 minutes
-python -m evals.embeddings run bge-m3-int8 out   # about 10 minutes
+python -m evals.embeddings run bge-m3 out        # about 10 minutes
+python -m evals.embeddings run e5-small out      # or another candidate; about 6 minutes
 python -m evals.embeddings report out            # compares with openai
 ```

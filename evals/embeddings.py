@@ -39,6 +39,7 @@ PER_CHUNK = 4  # Belebele passages in a "long" note: about Memclaw's 300 words
 BATCH = 100
 
 
+# What Memclaw can run (OpenAIClient, LocalModels), and what it could.
 Model: TypeAlias = "OpenAIClient | LocalModels | CandidateModel"
 
 
@@ -105,6 +106,18 @@ def tasks(out: Path) -> list[Task]:
     ]
 
 
+class EvalIndex(MemoryIndex):
+    """Memclaw's index, with the prefixes some candidates want."""
+
+    prefixes = ("", "")  # before a question, before a note
+
+    async def get_embedding(self, text: str) -> np.ndarray:  # only questions, here
+        return (await super().get_embeddings([self.prefixes[0] + text]))[0]
+
+    async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
+        return await super().get_embeddings([self.prefixes[1] + t for t in texts])
+
+
 def rank(files: list[str], answer: int) -> int:
     """The answer's place among the files found, from 1; 0 if not found."""
     found = [int(Path(f).stem) for f in dict.fromkeys(files)]
@@ -119,18 +132,21 @@ async def run_task(task: Task, models: Model) -> dict[str, list[int]]:
             file.unlink()
         for i, note in enumerate(task.notes):
             (config.memory_dir / f"{i}.md").write_text(note)
-        index = MemoryIndex(config)
+        index = EvalIndex(config)
         index._models = models
+        if isinstance(models, CandidateModel):
+            index.prefixes = models.prefixes
         # In batches first: sync and search then find every vector in the cache.
-        for prefix, texts in ((models.passage_prefix, task.notes),
-                              (models.query_prefix, [q for q, _ in task.questions])):
-            for start in range(0, len(texts), BATCH):
-                await index._embed([prefix + t for t in texts[start:start + BATCH]])
+        question_prefix, note_prefix = index.prefixes
+        texts = [note_prefix + note for note in task.notes]
+        texts += [question_prefix + question for question, _ in task.questions]
+        for start in range(0, len(texts), BATCH):
+            await MemoryIndex.get_embeddings(index, texts[start:start + BATCH])
         await index.sync()
         search = HybridSearch(config, index)
         ranks: dict[str, list[int]] = {"embeddings": [], "search": []}
         for question, answer in task.questions:
-            vector = await index.get_query_embedding(question)
+            vector = await index.get_embedding(question)
             chunks = [index.get_chunk(i) for i, _ in search._vector_search(vector, limit=50)]
             ranks["embeddings"].append(rank([c.file_path for c in chunks if c], answer))
             ranks["search"].append(
@@ -142,7 +158,7 @@ async def run_task(task: Task, models: Model) -> dict[str, list[int]]:
 def load(name: str, models_dir: Path) -> Model:
     if name == "openai":
         return OpenAIClient(os.environ["OPENAI_API_KEY"])
-    return LocalModels(models_dir) if name == "e5-small" else CandidateModel(name, models_dir)
+    return LocalModels(models_dir) if name == "bge-m3" else CandidateModel(name, models_dir)
 
 
 async def run(name: str, out: Path) -> None:
@@ -153,7 +169,7 @@ async def run(name: str, out: Path) -> None:
     times = []
     for question, _ in todo[0].questions[:20]:
         start = time.perf_counter()
-        await models.embed([models.query_prefix + question])
+        await models.embed([question])
         times.append(time.perf_counter() - start)
     ranks = {}
     for task in todo:
@@ -207,7 +223,7 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run")
-    run_parser.add_argument("model", choices=["openai", "e5-small", *CANDIDATES])
+    run_parser.add_argument("model", choices=["openai", "bge-m3", *CANDIDATES])
     report_parser = commands.add_parser("report")
     for command in (run_parser, report_parser):
         command.add_argument("out", type=Path)

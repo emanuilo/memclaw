@@ -2,7 +2,7 @@
 
 `LocalModels` runs two models in this process, on the CPU:
 
-  - multilingual-e5-small (ONNX)           — embeddings for search
+  - bge-m3 (ONNX), int8-compressed          — embeddings for search
   - Whisper large-v3-turbo, int8-compressed — voice messages
 
 Their files are downloaded once from Hugging Face into the memory dir
@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import io
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
@@ -57,21 +58,23 @@ class ModelFiles:
 
 
 EMBEDDING = ModelFiles(
-    "multilingual-e5-small", "intfloat/multilingual-e5-small",
-    "614241f622f53c4eeff9890bdc4f31cfecc418b3",
-    ("onnx/model.onnx", "onnx/tokenizer.json"),
+    "bge-m3-int8", "Xenova/bge-m3", "4de13258303883538bd53b696b452bf8099f0858",
+    ("onnx/model_quantized.onnx", "tokenizer.json"),
 )
 WHISPER = ModelFiles(
     "whisper-large-v3-turbo-int8", "Zoont/faster-whisper-large-v3-turbo-int8-ct2",
     "846f74797293e5f605d509a6ab5395a1f2f2874e",
     ("model.bin", "config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"),
 )
-DOWNLOAD_SIZE = "1.3 GB"
+DOWNLOAD_SIZE = "1.4 GB"
 
-_MAX_TOKENS = 512  # what multilingual-e5-small reads of a text
+_MAX_TOKENS = 2048  # read at once; bge-m3 can take more, for more memory
 _OVERLAP = 50  # tokens a longer text's windows share
-_BATCH = 8  # windows embedded at once; keeps memory use low
-_PAD = 1  # multilingual-e5-small's padding token
+# Windows embedded at once, and their tokens (padding included): memory use
+# grows with both. 4,096 tokens peak at about 1.6 GB.
+_BATCH = 8
+_BATCH_TOKENS = 4096
+_PAD = 1  # bge-m3's padding token
 
 
 def is_supported() -> bool:
@@ -88,9 +91,6 @@ class LocalModels:
     """The local counterpart of `OpenAIClient` (see memclaw.search_voice)."""
 
     embedding_model = EMBEDDING.name
-    # multilingual-e5 is trained with these in front of every text.
-    query_prefix = "query: "
-    passage_prefix = "passage: "
 
     def __init__(self, models_dir: Path):
         self._dir = models_dir
@@ -128,11 +128,11 @@ class LocalModels:
                 from onnxruntime import InferenceSession
                 from tokenizers import Tokenizer
 
-                folder = EMBEDDING.download(self._dir) / "onnx"
+                folder = EMBEDDING.download(self._dir)
                 tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
                 tokenizer.enable_truncation(_MAX_TOKENS, stride=_OVERLAP)
                 session = InferenceSession(
-                    str(folder / "model.onnx"), providers=["CPUExecutionProvider"])
+                    str(folder / "onnx/model_quantized.onnx"), providers=["CPUExecutionProvider"])
                 self._embedder = (tokenizer, session)
             return self._embedder
 
@@ -147,10 +147,7 @@ class LocalModels:
             for window in (encoded, *encoded.overflowing):
                 windows.append(window.ids)
                 owners.append(i)
-        vectors = np.concatenate([
-            _run(session, windows[start:start + _BATCH])
-            for start in range(0, len(windows), _BATCH)
-        ])
+        vectors = np.concatenate([_run(session, batch) for batch in _batches(windows)])
         means = np.stack([vectors[np.array(owners) == i].mean(axis=0) for i in range(len(texts))])
         return _unit(means).tolist()
 
@@ -168,23 +165,28 @@ class LocalModels:
             return " ".join(segment.text.strip() for segment in segments)
 
 
+def _batches(windows: list[list[int]]) -> Iterator[list[list[int]]]:
+    """*windows* in order, as many together as the limits allow."""
+    batch: list[list[int]] = []
+    for window in windows:
+        longest = max(map(len, (*batch, window)))
+        if batch and (len(batch) == _BATCH or longest * (len(batch) + 1) > _BATCH_TOKENS):
+            yield batch
+            batch = []
+        batch.append(window)
+    if batch:
+        yield batch
+
+
 def _run(session: InferenceSession, windows: list[list[int]]) -> np.ndarray:
-    """The model's vector for each window (a list of token ids)."""
+    """The model's vector for each window (a list of token ids): what it makes
+    of the first token, which bge-m3 is trained to use for the whole text."""
     ids = np.full((len(windows), max(map(len, windows))), _PAD, dtype=np.int64)
     for row, window in zip(ids, windows):
         row[:len(window)] = window
     mask = (ids != _PAD).astype(np.int64)
-    inputs = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
-    wanted = {i.name for i in session.get_inputs()}
-    [tokens, *_] = session.run(None, {k: v for k, v in inputs.items() if k in wanted})
-    return _mean_vectors(np.asarray(tokens), mask)
-
-
-def _mean_vectors(tokens: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Each window's vector: the mean of its real (not padding) tokens'
-    vectors, scaled to length 1."""
-    weights = mask[:, :, None].astype(np.float32)
-    return _unit((tokens * weights).sum(axis=1) / weights.sum(axis=1))
+    [tokens, *_] = session.run(None, {"input_ids": ids, "attention_mask": mask})
+    return _unit(np.asarray(tokens)[:, 0])
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:

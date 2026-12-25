@@ -75,7 +75,7 @@ class TestLocal:
             doctor.check_after_setup(local, console)
         download.assert_called_once()
         text = console.export_text()
-        assert "about 1.3 GB, once" in text
+        assert "about 1.4 GB, once" in text
         assert "✓ Embeddings (search)" in text and "✗ Audio (voice messages)" in text
         assert "bad audio" in text and "platform.openai.com" not in text
 

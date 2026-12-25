@@ -206,20 +206,12 @@ class MemoryIndex:
     # Embeddings
     # ------------------------------------------------------------------
 
-    async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
-        """The embeddings of texts to store, in order."""
-        return await self._embed([self.models.passage_prefix + t for t in texts])
-
     async def get_embedding(self, text: str) -> np.ndarray:
         results = await self.get_embeddings([text])
         return results[0]
 
-    async def get_query_embedding(self, query: str) -> np.ndarray:
-        """The embedding of a search query, to compare with stored ones."""
-        results = await self._embed([self.models.query_prefix + query])
-        return results[0]
-
-    async def _embed(self, texts: list[str]) -> list[np.ndarray]:
+    async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
+        """The embeddings of *texts*, in order."""
         if not texts:
             return []
 

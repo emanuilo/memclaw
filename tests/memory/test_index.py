@@ -294,11 +294,9 @@ class TestSearchQueries:
 
 
 class _LocalStandIn:
-    """A local model's stand-in: other vector size, prefixes, call log."""
+    """A local model's stand-in: other vector size, call log."""
 
     embedding_model = "local-model"
-    query_prefix = "query: "
-    passage_prefix = "passage: "
 
     def __init__(self):
         self.texts: list[str] = []
@@ -330,11 +328,11 @@ class TestModelSwitch:
         index, local = await self._switched(cfg)
         assert index.needs_embedding()
         assert await index.sync() is True
-        assert "passage: the spare key is under the flowerpot" in local.texts
-        assert "passage: the lease" in local.texts
+        assert "the spare key is under the flowerpot" in local.texts
+        assert "the lease" in local.texts
         assert len(index.chunk_embeddings(3)) == index.get_stats()["chunks"]
-        assert index.media.search(await index.get_query_embedding("lease"))[0]["media_ref"] == "/f.pdf"
-        assert local.texts[-1] == "query: lease"
+        assert index.media.search(await index.get_embedding("lease"))[0]["media_ref"] == "/f.pdf"
+        assert local.texts[-1] == "lease"
         assert not index.needs_embedding()
         assert await index.sync() is False
         index.close()
@@ -388,8 +386,8 @@ class TestModelSwitch:
         local.embed = _reject_long
         with pytest.raises(ValueError, match="maximum context length"):
             await index.sync()
-        assert "passage: the spare key is under the flowerpot" in local.texts
-        assert "passage: the lease" in local.texts
+        assert "the spare key is under the flowerpot" in local.texts
+        assert "the lease" in local.texts
         index.close()
 
     @pytest.mark.asyncio

@@ -59,13 +59,13 @@ class HybridSearch:
     ) -> list[dict]:
         """Search stored photos and PDFs by semantic similarity, optionally
         only those saved on *platform*."""
-        query_embedding = await self.index.get_query_embedding(query)
+        query_embedding = await self.index.get_embedding(query)
         return self.index.media.search(query_embedding, limit=limit, platform=platform)
 
     async def search(
         self, query: str, limit: int = 10, file_filter: str | None = None
     ) -> list[SearchResult]:
-        query_embedding = await self.index.get_query_embedding(query)
+        query_embedding = await self.index.get_embedding(query)
 
         # Oversample: retrieve 3x candidates for MMR filtering
         internal_limit = limit * 3

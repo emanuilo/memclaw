@@ -28,10 +28,6 @@ WHISPER_MODEL = "whisper-1"
 class OpenAIClient:
     """The OpenAI calls Memclaw makes. Errors from the SDK are raised as is."""
 
-    # OpenAI's embedding models take queries and stored texts as they are.
-    query_prefix = ""
-    passage_prefix = ""
-
     def __init__(self, api_key: str, *, embedding_model: str = EMBEDDING_MODEL):
         self._sdk = AsyncOpenAI(api_key=api_key)
         self.embedding_model = embedding_model

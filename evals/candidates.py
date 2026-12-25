@@ -19,16 +19,16 @@ class Candidate:
     repo: str
     revision: str
     files: tuple[str, ...]  # the ONNX model first
-    pooling: str  # "mean", "first" token, or "output": the model pools itself
+    pooling: str  # "mean", or "output": the model pools itself
     max_tokens: int
     query_prefix: str = ""
     passage_prefix: str = ""
 
 
 CANDIDATES = {
-    "bge-m3-int8": Candidate(
-        "Xenova/bge-m3", "4de13258303883538bd53b696b452bf8099f0858",
-        ("onnx/model_quantized.onnx",), "first", 2048),
+    "e5-small": Candidate(
+        "intfloat/multilingual-e5-small", "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+        ("onnx/model.onnx",), "mean", 512, "query: ", "passage: "),
     "minilm": Candidate(
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
         "e8f8c211226b894fcb81acc59f3b34ba3efd5f42", ("onnx/model.onnx",), "mean", 128),
@@ -48,7 +48,7 @@ class CandidateModel:
     def __init__(self, name: str, models_dir: Path):
         spec = CANDIDATES[name]
         self.embedding_model = name
-        self.query_prefix, self.passage_prefix = spec.query_prefix, spec.passage_prefix
+        self.prefixes = (spec.query_prefix, spec.passage_prefix)
         folder = models_dir / name
         for file in (*spec.files, "tokenizer.json"):
             hf_hub_download(spec.repo, file, revision=spec.revision, local_dir=folder)
@@ -89,6 +89,5 @@ class CandidateModel:
         else:
             tokens = np.asarray(self._session.run(None, inputs)[0])
             weights = mask[:, :, None]
-            vectors = (tokens[:, 0] if self._pooling == "first"
-                       else (tokens * weights).sum(axis=1) / weights.sum(axis=1))
+            vectors = (tokens * weights).sum(axis=1) / weights.sum(axis=1)
         return (vectors / np.linalg.norm(vectors, axis=1, keepdims=True)).tolist()
