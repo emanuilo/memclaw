@@ -505,9 +505,11 @@ class TestCursorAgentBackendRuns:
             assert policy.read_text() == "a running bot's"
 
             hooks = tmp_path / "m" / ".cursor" / "hooks.json"
-            hooks.write_text('{"version": 1, "hooks": {}}')  # damaged: put back
-            await backend.run_one_shot(system_prompt="S", user_message="U")
-            assert "beforeShellExecution" in hooks.read_text()
+            good = hooks.read_text()
+            for damaged in ('{"version": 1, "hooks": {}}', "[]", '{"hooks": null}', good.replace("true", "false")):
+                hooks.write_text(damaged)
+                await backend.run_one_shot(system_prompt="S", user_message="U")
+                assert hooks.read_text() == good and policy.read_text() == "a running bot's"
 
             prompt.reset_mock()
             with patch("memclaw.backends.cursor.backend.hooks_ready", return_value=False):

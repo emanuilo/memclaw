@@ -135,9 +135,15 @@ def cursor_hooks_status(memory_dir: Path) -> str:
     if version != HOOKS_VERSION:
         return f"outdated (found v{version}, need v{HOOKS_VERSION})"
     try:
-        config = json.loads(hooks_json.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return "invalid hooks.json"
+        problem = _hooks_json_problem(json.loads(hooks_json.read_text(encoding="utf-8")), script_path)
+    except (ValueError, AttributeError, TypeError):  # not JSON, or of another shape
+        problem = "invalid hooks.json"
+    if problem:
+        return problem
+    return f"ready (memclaw MCP provider={MCP_SERVER_NAME!r}, setting_sources=project)"
+
+
+def _hooks_json_problem(config: dict, script_path: Path) -> str | None:
     for hook_name in (
         "preToolUse",
         "beforeMCPExecution",
@@ -154,4 +160,16 @@ def cursor_hooks_status(memory_dir: Path) -> str:
                 and _HOOK_SCRIPT not in command
             ):
                 return f"{hook_name} hook points elsewhere"
-    return f"ready (memclaw MCP provider={MCP_SERVER_NAME!r}, setting_sources=project)"
+            if entry.get("failClosed") is not True:
+                return f"{hook_name} hook doesn't block when it fails"
+    return None
+
+
+def repair_cursor_hooks(memory_dir: Path) -> bool:
+    """Make sure the hooks are there and right. A current policy file stays as
+    it is: a running bot uses it, with its own port in it."""
+    if not cursor_hooks_installed(memory_dir):
+        return ensure_cursor_hooks(memory_dir)
+    if not cursor_hooks_status(memory_dir).startswith("ready"):
+        _write_hooks_json(memory_dir, cursor_hook_script_path(memory_dir).resolve())
+    return cursor_hooks_status(memory_dir).startswith("ready")

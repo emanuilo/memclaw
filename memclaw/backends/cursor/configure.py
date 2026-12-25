@@ -10,7 +10,7 @@ from loguru import logger
 from rich.prompt import Prompt
 
 from ...terminal_input import masked_input
-from .hooks import cursor_hooks_status, ensure_cursor_hooks
+from .hooks import cursor_hooks_status, ensure_cursor_hooks, repair_cursor_hooks
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -55,9 +55,8 @@ def ask_cursor_settings(
 
 
 def hooks_ready(memory_dir: Path) -> bool:
-    """Whether the hooks are there, installing them if not. Current ones stay
-    as they are: a running bot uses them, with its own port in them."""
-    return cursor_hooks_status(memory_dir).startswith("ready") or ensure_cursor_hooks(memory_dir)
+    """Whether the hooks are there, installing or repairing them if not."""
+    return repair_cursor_hooks(memory_dir)
 
 
 def install_hooks(memory_dir: Path, *, log_ready: bool = False) -> None:

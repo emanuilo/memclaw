@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
 from pathlib import Path
 
 import numpy as np
@@ -150,6 +151,9 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
+_REFUSAL_PAUSE_S = 3600
+
+
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -167,8 +171,9 @@ class MemoryIndex:
         # What the last sync couldn't index, or only for keyword search: the
         # reason by file.
         self.skipped: dict[str, str] = {}
-        # Refused files and their modified time then: not asked again.
-        self._refused: dict[str, float] = {}
+        # Refused files: their modified time, when it was, and the reason. Not
+        # asked again for a while; it may have been a passing problem.
+        self._refused: dict[str, tuple[float, float, str]] = {}
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
         # Looked up per call, so they always embed the way the index does.
@@ -346,17 +351,20 @@ class MemoryIndex:
         path_str = str(file_path)
         try:
             mtime = file_path.stat().st_mtime
-            if embed and self._refused.get(path_str) == mtime:
-                self.skipped[path_str] = "OpenAI refuses to embed it"
+            refused_mtime, since, reason = self._refused.get(path_str, (None, 0.0, ""))
+            if embed and refused_mtime == mtime and time.monotonic() - since < _REFUSAL_PAUSE_S:
+                self.skipped[path_str] = reason
                 return False
             await self.index_file(file_path, embed=embed)
             return True
         except TextRefusedError as exc:
-            self._refused[path_str] = mtime
+            self._refused[path_str] = (mtime, time.monotonic(), str(exc))
             self.skipped[path_str] = str(exc)
+            problem = type(exc).__name__
         except (OSError, UnicodeDecodeError) as exc:
-            self.skipped[path_str] = type(exc).__name__
-        logger.warning("Could not index {name}: {reason}", name=file_path.name, reason=self.skipped[path_str])
+            self.skipped[path_str] = problem = type(exc).__name__
+        # Not OpenAI's message: it could quote the note.
+        logger.warning("Could not index {name}: {problem}", name=file_path.name, problem=problem)
         return False
 
     def _is_modified(self, file_path: Path) -> bool:

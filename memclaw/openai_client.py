@@ -28,7 +28,7 @@ EMBEDDING_BATCH = 32
 
 
 class TextRefusedError(Exception):
-    """OpenAI won't embed these texts, however often it's asked."""
+    """OpenAI answered 400: most likely it won't embed these texts at all."""
 
 
 class OpenAIClient:
@@ -43,7 +43,7 @@ class OpenAIClient:
         try:
             response = await self._sdk.embeddings.create(model=model, input=texts)
         except BadRequestError as exc:
-            raise TextRefusedError("OpenAI refuses to embed it") from exc
+            raise TextRefusedError(f"OpenAI refuses to embed it: {exc.message}") from exc
         return [item.embedding for item in response.data]
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str:
