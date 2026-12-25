@@ -25,7 +25,7 @@ from .agents import (
     prompt_once,
 )
 from .bridge import CursorBridge, bridge_failed
-from .configure import ask_cursor_settings, install_hooks
+from .configure import ask_cursor_settings, hooks_ready, install_hooks
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -262,7 +262,7 @@ class CursorAgentBackend(ModelSelectionMixin):
             raise RuntimeError("CURSOR_API_KEY is not configured")
         # Notes may hold text from anywhere, and without the hooks the model
         # could act on it with Cursor's own tools.
-        if not install_hooks(self.config.memory_dir):
+        if not hooks_ready(self.config.memory_dir):
             raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
 
         prompt = build_combined_prompt(

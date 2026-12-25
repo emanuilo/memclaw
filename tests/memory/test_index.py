@@ -204,6 +204,43 @@ class TestIndexScope:
         assert missing == 0
 
     @pytest.mark.asyncio
+    async def test_a_note_that_cant_be_indexed_doesnt_keep_the_others_out(
+        self, cfg: MemclawConfig, idx: MemoryIndex,
+    ):
+        (cfg.memory_dir / "a.md").write_bytes("caf\u00e9".encode("latin-1"))
+        (cfg.memory_dir / "b.md").write_text("- refused")
+        (cfg.memory_dir / "c.md").write_text("- a good note")
+        embed = idx.openai.embed
+
+        async def _embed(texts, *, model):
+            if "- refused" in texts:
+                error = RuntimeError("too long")
+                error.status_code = 400
+                raise error
+            return await embed(texts, model=model)
+        with patch.object(idx.openai, "embed", _embed):
+            assert await idx.sync()
+
+        embedded = dict(idx.db.execute("SELECT content, embedding IS NOT NULL FROM chunks"))
+        assert embedded["- refused"] == 0 and embedded["- a good note"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(len(texts))
+            if len(calls) == 2:
+                raise RuntimeError("stopped")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(50)]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(RuntimeError):
+                await idx.get_embeddings(texts)
+            assert len(await idx.get_embeddings(texts)) == 50
+        assert calls == [32, 18, 18]
+
+    @pytest.mark.asyncio
     async def test_sync_reindexes_a_file_with_an_older_mtime(self, cfg: MemclawConfig, idx: MemoryIndex):
         import os
 

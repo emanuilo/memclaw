@@ -155,8 +155,8 @@ def _quiet_logs() -> None:
 
 async def _search(vault: MemoryVault, query: str, limit: int) -> str:
     # The bot, another client or the user may have changed notes since.
-    # Notes that aren't embedded in time are found by keyword, and the next
-    # search goes on with them.
+    # Notes that aren't embedded in time are found by keyword; the embeddings
+    # made so far are kept, so the next search goes on from there.
     try:
         await asyncio.wait_for(vault.sync_or_warn(), _INDEX_TIMEOUT_S)
     except asyncio.TimeoutError:

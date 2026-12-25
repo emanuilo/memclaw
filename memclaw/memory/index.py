@@ -150,6 +150,10 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
+# Texts per embedding request, each at most 4,000 characters.
+_EMBEDDING_BATCH = 32
+
+
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -205,17 +209,18 @@ class MemoryIndex:
 
         # Fetch embeddings for uncached texts only
         if uncached_indices:
-            uncached_texts = [texts[i] for i in uncached_indices]
-            vectors = await self.openai.embed(uncached_texts, model=model)
-            new_embeddings = [np.array(v, dtype=np.float32) for v in vectors]
-
-            for idx, emb in zip(uncached_indices, new_embeddings):
-                found[idx] = emb
-                self.db.execute(
-                    "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES (?, ?, ?)",
-                    (hashes[idx], self.serialize_embedding(emb), model),
-                )
-            self.db.commit()
+            # In parts: a long note may be over the limit of one request, and
+            # a call that is stopped keeps the parts it has.
+            for start in range(0, len(uncached_indices), _EMBEDDING_BATCH):
+                batch = uncached_indices[start:start + _EMBEDDING_BATCH]
+                vectors = await self.openai.embed([texts[i] for i in batch], model=model)
+                for idx, vector in zip(batch, vectors):
+                    found[idx] = np.array(vector, dtype=np.float32)
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES (?, ?, ?)",
+                        (hashes[idx], self.serialize_embedding(found[idx]), model),
+                    )
+                self.db.commit()
 
         return [found[i] for i in range(len(texts))]
 
@@ -324,15 +329,30 @@ class MemoryIndex:
         """
         files = self.indexable_files()
         changed = self._forget_missing({str(f) for f in files})
-        modified = [f for f in files if self._is_modified(f)]
         # Keyword search first: it takes no network, so every change can be
         # found even if embedding fails or is stopped halfway.
-        for md_file in modified:
-            await self.index_file(md_file, embed=False)
-        to_embed = self._files_without_embeddings() if self.can_embed else set()
-        for path_str in sorted(to_embed):
-            await self.index_file(Path(path_str))
-        return changed or bool(modified or to_embed)
+        for md_file in [f for f in files if self._is_modified(f)]:
+            changed |= await self._try_index(md_file, embed=False)
+        for path_str in sorted(self._files_without_embeddings() if self.can_embed else ()):
+            changed |= await self._try_index(Path(path_str), embed=True)
+        return changed
+
+    async def _try_index(self, file_path: Path, *, embed: bool) -> bool:
+        """`index_file`, unless something is wrong with this one file, which
+        must not keep the others out. Returns whether it worked."""
+        try:
+            await self.index_file(file_path, embed=embed)
+            return True
+        except (OSError, UnicodeError) as exc:
+            reason = type(exc).__name__
+        except Exception as exc:
+            # 400: OpenAI refuses this text. Anything else, such as being
+            # offline, would fail for the other files too.
+            if getattr(exc, "status_code", None) != 400:
+                raise
+            reason = "OpenAI refuses to embed it"
+        logger.warning("Could not index {name}: {reason}", name=file_path.name, reason=reason)
+        return False
 
     def _is_modified(self, file_path: Path) -> bool:
         row = self.db.execute(

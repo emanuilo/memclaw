@@ -499,10 +499,13 @@ class TestCursorAgentBackendRuns:
             return_value=SimpleNamespace(result="x"),
         ) as prompt:
             await backend.run_one_shot(system_prompt="S", user_message="U")
-            assert (tmp_path / "m" / ".cursor" / "hooks.json").exists()
+            policy = tmp_path / "m" / ".cursor" / "hooks" / "hook_policy.json"
+            policy.write_text("a running bot's")
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert policy.read_text() == "a running bot's"
 
             prompt.reset_mock()
-            with patch("memclaw.backends.cursor.backend.install_hooks", return_value=False):
+            with patch("memclaw.backends.cursor.backend.hooks_ready", return_value=False):
                 with pytest.raises(RuntimeError, match="hooks"):
                     await backend.run_one_shot(system_prompt="S", user_message="U")
             prompt.assert_not_awaited()
