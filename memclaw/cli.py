@@ -11,7 +11,7 @@ import click
 from rich.console import Console
 from rich.panel import Panel
 
-from . import backends, bot
+from . import backends, bot, mcp_server
 from .config import MemclawConfig, reload_env_file
 from .memory import MemoryVault
 from .setup import needs_setup, print_logo, run_doctor, run_setup
@@ -162,6 +162,21 @@ def status(ctx):
             border_style="bright_cyan",
         )
     )
+
+
+@cli.command()
+@click.option("--read-only", is_flag=True, help="Offer search and reading only, not saving")
+@click.pass_context
+def mcp(ctx, read_only):
+    """Give another AI tool this memory over MCP (the tool runs this command)."""
+    # The AI tool passes on its own environment, which may hold a project's or
+    # an employer's key: the user's notes go to the account set in Memclaw.
+    reload_env_file()
+    config = _config(ctx)
+    if not config.openai.api_key:
+        # On stderr: stdout carries the protocol.
+        raise click.ClickException("OPENAI_API_KEY is not set. Run `memclaw configure`.")
+    asyncio.run(mcp_server.serve(config, read_only=read_only))
 
 
 @cli.command()

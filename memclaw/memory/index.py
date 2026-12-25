@@ -9,7 +9,7 @@ from loguru import logger
 
 from .chunking import Chunk, chunk_text
 from .media import MediaStore
-from ..config import MemclawConfig
+from ..config import INTERNAL_DIRS, MemclawConfig
 from ..openai_client import OpenAIClient
 
 
@@ -236,14 +236,14 @@ class MemoryIndex:
     def is_indexable(self, path: Path) -> bool:
         """Whether *path* holds memories: any ``.md`` under the memory dir
         except AGENTS.md (instructions, already in the system prompt) and
-        files in hidden directories."""
+        files in hidden directories or the chat apps' own."""
         try:
             rel = Path(path).resolve().relative_to(self.config.memory_dir.resolve())
         except ValueError:
             return False
         if rel.suffix != ".md" or rel == Path(self.config.agent_file.name):
             return False
-        return not any(part.startswith(".") for part in rel.parts)
+        return rel.parts[0] not in INTERNAL_DIRS and not any(part.startswith(".") for part in rel.parts)
 
     def indexable_files(self) -> list[Path]:
         return sorted(
@@ -257,8 +257,10 @@ class MemoryIndex:
         Embeddings are fetched before anything is replaced, so a failed
         embedding call leaves the file's previous chunks in place.
         """
-        content = file_path.read_text()
+        # The time first: if another process appends in between, the recorded
+        # time is too old and the next sync indexes the file again.
         mtime = file_path.stat().st_mtime
+        content = file_path.read_text()
         path_str = str(file_path)
 
         memory = self.config.memory
@@ -350,7 +352,7 @@ class MemoryIndex:
                 (fts_query, -1 if limit is None else limit),
             ).fetchall()
         except sqlite3.Error as exc:
-            logger.warning("Keyword search failed for {q!r}: {exc}", q=fts_query, exc=exc)
+            logger.warning("Keyword search failed: {exc}", exc=exc)
             return []
 
     def get_chunk(self, chunk_id: int) -> Chunk | None:

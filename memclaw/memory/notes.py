@@ -47,9 +47,13 @@ class MemoryStore:
         entry += "\n---\n"
 
         daily = self.config.daily_file()
-        if not daily.exists():
-            daily.write_text(f"# {date.today().strftime('%A, %B %d, %Y')}\n\n")
-        with open(daily, "a") as f:
+        if not daily.exists() or daily.stat().st_size == 0:
+            entry = f"# {date.today().strftime('%A, %B %d, %Y')}\n\n" + entry
+        # The bot, `memclaw mcp` and the commands may save at the same time, so
+        # only ever append, and in one write: the buffer holds the whole entry
+        # (at most 4 bytes a character). Several first saves of the day can each
+        # add the title, but no entry is lost.
+        with open(daily, "a", buffering=4 * len(entry) + 1) as f:
             f.write(entry)
         return daily
 

@@ -205,7 +205,8 @@ layers = [
     # the terminal, plus what they share.
     "bot",
     # Platform-agnostic assistant: wires backends, tools and storage together.
-    "agent",
+    # Next to it, the memory alone for other AI tools (`memclaw mcp`).
+    "agent | mcp_server",
     # AI agent backends (Claude, Cursor) and their MCP plumbing.
     "backends",
     # The memory tools the agent can call.

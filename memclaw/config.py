@@ -33,6 +33,10 @@ from .agent_file import ensure_agent_file
 
 ENV_FILE = Path.home() / ".memclaw" / ".env"
 
+# Folders in the memory dir that hold a chat app's own data (the WhatsApp
+# pairing session, downloaded media), not notes.
+INTERNAL_DIRS = frozenset({"whatsapp", "slack"})
+
 # Neither file overrides a variable already set in the environment.
 load_dotenv()
 load_dotenv(ENV_FILE)
@@ -204,7 +208,8 @@ class MemclawConfig(Settings):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.memory_dir = Path(self.memory_dir)
+        # A path from an MCP client's configuration never went through a shell.
+        self.memory_dir = Path(self.memory_dir).expanduser()
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         self.memory_subdir.mkdir(exist_ok=True)
         self._init_default_files()

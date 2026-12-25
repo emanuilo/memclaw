@@ -3,7 +3,7 @@
 `memclaw save`, `search`, `index`, `consolidate` and `status` each open the
 notes and the index, do one thing and close them again: one `MemoryVault`
 method per command. (The agent keeps its own store and index open for as
-long as it runs.)
+long as it runs; so does `memclaw mcp`, with a vault.)
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ class MemoryVault:
         try:
             await self.index.sync()
         except Exception as exc:
-            logger.warning("Index sync at startup failed: {exc}", exc=exc)
+            logger.warning("Index sync failed: {exc}", exc=exc)
 
     async def consolidate(self, backend: OneShotBackend, *, since: date | None = None) -> bool:
         """Distill the daily notes into MEMORY.md now, with *backend*'s LLM.

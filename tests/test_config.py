@@ -243,3 +243,9 @@ def test_memory_docs_list_every_memory_setting():
         assert f"`memory.{f.name}`" in text, (
             f"MemorySettings.{f.name} is missing from the Configuration Reference "
             f"in docs/memory-architecture.md")
+
+
+def test_a_home_relative_memory_dir_is_expanded(tmp_path, monkeypatch):
+    """MCP clients pass arguments without a shell, so "~" arrives as typed."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert MemclawConfig(memory_dir="~/vault").memory_dir == tmp_path / "vault"

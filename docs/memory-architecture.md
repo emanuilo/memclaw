@@ -230,7 +230,7 @@ Before each vector search, the system checks the chunk count and the highest chu
 
 Every `.md` file under `~/.memclaw/` — MEMORY.md, the daily files, and files the agent creates with `file_write` (e.g. `todos.md`) — except AGENTS.md (instructions, already in the system prompt, not memories) and anything in a hidden directory (e.g. `.cursor/`).
 
-Files are chunked per entry: the `---` line `memory_save` writes after each entry ends a chunk, so a search hit is one entry, without the text or heading of the entry before it. A heading starts a new chunk once the current one is half full. Only an entry longer than ~300 words is split by size, with 60 words of overlap and its heading repeated on each part.
+Files are chunked per entry: the `---` line `memory_save` writes after each entry ends a chunk, so a search hit is one entry, without the text or heading of the entry before it. A heading starts a new chunk once the current one is half full. Only an entry longer than ~300 words is split by size, with 60 words of overlap and its heading repeated on each part. No chunk is longer than 4000 characters, so a long line without spaces can't exceed what the embedding model accepts.
 
 Re-indexing a file fetches its embeddings first and then swaps its chunks in one transaction, so a failed embedding call leaves the previous chunks in place. A file emptied on disk loses its chunks.
 
@@ -241,7 +241,7 @@ Rather than scanning the entire filesystem on every search, indexing is event-dr
 - **Write-time indexing:** When the agent saves a memory (or writes a `.md` file with `file_write`), that file is indexed immediately after writing. If indexing fails (e.g. OpenAI is unreachable), the write still counts as saved and the next sync indexes it.
 - **Startup sync:** A full filesystem scan runs once when the agent starts, catching any changes made while it was offline (any mtime change, including a file restored with an older mtime). A failed startup sync is logged and doesn't stop the agent.
 - **Background sync (bots):** A periodic task runs every 60 seconds to pick up external edits without blocking the search path. Failures are logged and retried on the next tick.
-- **Search path:** No sync. Search trusts that the index is up-to-date from the above mechanisms.
+- **Search path:** No sync. Search trusts that the index is up-to-date from the above mechanisms. The exception is `memclaw mcp`, which may run without the bot: it syncs before each search.
 
 ---
 
@@ -276,7 +276,7 @@ All of the above is the `memclaw/memory/` package. Other code imports what its `
 | `media.py` | `MediaStore` (`index.media`): the photos and PDFs kept from chat, in the index's `media` table. A file sent again keeps its row; a new caption is added to it and re-embedded |
 | `search.py` | `HybridSearch`: the search pipeline (merge, decay, MMR). It reads the index through `MemoryIndex` methods |
 | `consolidation.py`, `refs.py` | `Consolidator`: writes MEMORY.md and checks its references |
-| `vault.py` | `MemoryVault`: the notes and the index opened together, one method per one-off command (`memclaw save`, `search`, `index`, `consolidate`, `status`) |
+| `vault.py` | `MemoryVault`: the notes and the index opened together, one method per one-off command (`memclaw save`, `search`, `index`, `consolidate`, `status`). `memclaw mcp` keeps one open while it runs |
 
 ---
 

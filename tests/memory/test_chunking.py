@@ -61,3 +61,11 @@ class TestSizeSplits:
         # The overlap reaches back to the entry's first line: nothing is kept.
         chunks = chunk_text("one two three four", "f.md", target_words=4, overlap_words=50)
         assert [c.content for c in chunks] == ["one two three four"]
+
+
+def test_a_long_line_without_spaces_is_split():
+    """One word to the chunker, but too many tokens for the embedding model."""
+    chunks = _chunks("# Note\n\n" + "x" * 50_000 + "\n\n---\n", "test.md")
+
+    assert max(len(c.content) for c in chunks) <= 4000
+    assert sum(c.content.count("x") for c in chunks) == 50_000

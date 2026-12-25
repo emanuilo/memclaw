@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -294,3 +295,30 @@ class TestSearchQueries:
 
     def test_a_malformed_keyword_query_finds_nothing(self, idx: MemoryIndex):
         assert idx.keyword_matches('"unterminated', limit=5) == []
+
+
+@pytest.mark.asyncio
+async def test_an_entry_added_while_a_note_is_read_is_indexed_next(
+    idx: MemoryIndex, cfg: MemclawConfig, monkeypatch
+):
+    """Another process (the bot, `memclaw mcp`) may append at any moment."""
+    monkeypatch.setattr(idx, "get_embeddings", AsyncMock(
+        side_effect=lambda texts: [np.ones(3, dtype=np.float32) for _ in texts]))
+    note = cfg.memory_subdir / "2026-01-01.md"
+    note.write_text("First entry\n")
+    os.utime(note, (1, 1))
+    read_text = Path.read_text
+
+    def read_then_append(self: Path, *args, **kwargs) -> str:
+        text = read_text(self, *args, **kwargs)
+        if self == note and "Second" not in text:
+            with open(note, "a") as f:
+                f.write("Second entry\n")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_then_append)
+    await idx.index_file(note)
+    assert await idx.sync() is True
+
+    chunks = [row[0] for row in idx.db.execute("SELECT content FROM chunks WHERE file_path = ?", (str(note),))]
+    assert any("Second entry" in chunk for chunk in chunks)
