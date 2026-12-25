@@ -260,6 +260,10 @@ class CursorAgentBackend(ModelSelectionMixin):
 
         if not self._api_key:
             raise RuntimeError("CURSOR_API_KEY is not configured")
+        # Notes may hold text from anywhere, and without the hooks the model
+        # could act on it with Cursor's own tools.
+        if not install_hooks(self.config.memory_dir):
+            raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
 
         prompt = build_combined_prompt(
             system_prompt=system_prompt,

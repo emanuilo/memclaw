@@ -42,6 +42,9 @@ class _OneShotBackend:
     async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
         return "# Personal Memory\n\n## Key Facts\n- Consolidated\n\n## Index\n"
 
+    async def on_agent_shutdown(self) -> None:
+        pass
+
 
 @pytest.fixture
 def fake_backend(monkeypatch):
@@ -134,6 +137,16 @@ def test_consolidate_runs_with_the_chosen_backend(tmp_path: Path, fake_backend):
 
     assert "Consolidation complete." in output
     assert "- Consolidated" in (memory / "MEMORY.md").read_text()
+
+
+def test_consolidate_closes_the_backend(tmp_path: Path, fake_backend, monkeypatch):
+    closed: list[bool] = []
+
+    async def _close(self):
+        closed.append(True)
+    monkeypatch.setattr(_OneShotBackend, "on_agent_shutdown", _close)
+    _run(tmp_path, "consolidate")
+    assert closed == [True]
 
 
 def test_consolidate_with_nothing_to_do(tmp_path: Path, fake_backend):

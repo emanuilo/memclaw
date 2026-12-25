@@ -218,7 +218,8 @@ class MemclawConfig(Settings):
     def __post_init__(self) -> None:
         super().__post_init__()
         # A path from an MCP client's configuration never went through a shell.
-        self.memory_dir = Path(self.memory_dir).expanduser()
+        # Absolute, because we start processes in other folders.
+        self.memory_dir = Path(self.memory_dir).expanduser().absolute()
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         self.memory_subdir.mkdir(exist_ok=True)
         self._init_default_files()
@@ -320,13 +321,40 @@ def saved_values() -> dict[str, str]:
     return {name: value or "" for name, value in dotenv_values(ENV_FILE).items()}
 
 
-def environment_with_saved_agent() -> dict[str, str]:
-    """`process_environment()` with only the agent choice and credentials
-    saved in ~/.memclaw/.env. Others may be a project's or an employer's, when
-    a coding tool runs us."""
-    saved = saved_values()
-    agent = {s.env for s in all_settings() if s.group in ("claude", "cursor")} | {"AGENT_BACKEND"}
-    return {k: v for k, v in process_environment().items() if k not in agent or k in saved}
+# What consolidation may take from a coding tool's environment: enough to find
+# programs, the user's own logins and the network. Anything else, such as a
+# credential, a cloud account or an API address, may be a project's or an
+# employer's, and the user's notes must not go there.
+_OWN_ENVIRONMENT = frozenset("""
+PATH HOME USER LOGNAME SHELL TERM TMPDIR TMP TEMP LANG LANGUAGE TZ
+CLAUDE_CONFIG_DIR CODEX_HOME DBUS_SESSION_BUS_ADDRESS
+HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR
+SYSTEMROOT COMSPEC PATHEXT USERPROFILE APPDATA LOCALAPPDATA
+""".split())
+_OWN_ENVIRONMENT_PREFIXES = ("LC_", "XDG_", "MEMCLAW_")
+# Where codex may be. A desktop app's PATH lacks these folders.
+_PROGRAM_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.npm-global/bin")
+
+
+def own_environment() -> dict[str, str]:
+    """The environment for work on the user's own login, when a coding tool
+    runs us: `_OWN_ENVIRONMENT` and what ~/.memclaw/.env sets."""
+    env = {
+        name: value for name, value in os.environ.items()
+        if name.upper() in _OWN_ENVIRONMENT or name.upper().startswith(_OWN_ENVIRONMENT_PREFIXES)
+    }
+    folders = [env.get("PATH", os.defpath), *(os.path.expanduser(f) for f in _PROGRAM_FOLDERS)]
+    vault = env.get(_MEMORY_DIR.env)
+    env |= saved_values() | {"PATH": os.pathsep.join(folders)}
+    return env | {_MEMORY_DIR.env: vault} if vault else env
+
+
+def use_own_environment() -> None:
+    """Make `own_environment()` this process's, for all it does and starts."""
+    env = own_environment()
+    os.environ.clear()
+    os.environ.update(env)
 
 
 def set_environment(values: dict[str, str], drop_keys: Iterable[str] = ()) -> None:
@@ -380,6 +408,9 @@ def update_env_file(values: dict[str, str], drop_keys: list[str] | tuple[str, ..
 
 
 def write_env_file(values: dict[str, str]) -> None:
+    """Write *values*, without the empty ones. One the user left empty in the
+    file stays: it keeps out the variable of the tool that runs us."""
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{k}={v}" for k, v in values.items() if v]
+    before = read_env_file()
+    lines = [f"{k}={v}" for k, v in values.items() if v or before.get(k) == ""]
     ENV_FILE.write_text("\n".join(lines) + "\n")

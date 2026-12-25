@@ -99,24 +99,22 @@ def credential(config: "MemclawConfig") -> str:
 def build_env(config: "MemclawConfig") -> dict[str, str]:
     """Build the env dict for the Claude CLI subprocess.
 
-    Scrubs every credential env var first so the subprocess never inherits
-    a stale token from the parent shell, then injects exactly one credential
-    based on the configured auth mode:
+    Blanks every credential env var first so the subprocess never uses a
+    stale token from the parent shell (leaving one out isn't enough: the SDK
+    adds this dict to our own environment), then injects exactly one
+    credential based on the configured auth mode:
 
     - subscription → CLAUDE_CODE_OAUTH_TOKEN, billed against the Claude plan.
     - api_key      → ANTHROPIC_API_KEY, billed against Console credits.
 
     With neither, the CLI uses the login of the user's own Claude Code, if any.
     """
-    env = {
-        k: v for k, v in process_environment().items()
-        if k not in (
-            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY",
-        )
-    }
+    env = process_environment() | dict.fromkeys((
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+    ), "")
     # Claude Code's own notes about the folder it runs in are not Memclaw's.
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     mode = claude_auth_mode(config)

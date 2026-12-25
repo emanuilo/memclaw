@@ -126,10 +126,11 @@ class TestBuildEnv:
         }, clear=True):
             env = claude_settings.build_env(cfg)
 
-        # Stale credentials are dropped; the chosen one is set.
-        assert "ANTHROPIC_API_KEY" not in env
-        assert "ANTHROPIC_AUTH_TOKEN" not in env
-        assert "CLAUDE_CODE_USE_BEDROCK" not in env
+        # Stale credentials are blank, as the SDK would add missing ones from
+        # our own environment; the chosen one is set.
+        assert env["ANTHROPIC_API_KEY"] == ""
+        assert env["ANTHROPIC_AUTH_TOKEN"] == ""
+        assert env["CLAUDE_CODE_USE_BEDROCK"] == ""
         assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "my-oauth"
         # Unrelated env survives.
         assert env["PATH"] == "/usr/bin"
@@ -139,14 +140,14 @@ class TestBuildEnv:
         with patch.dict(os.environ, {}, clear=True):
             env = claude_settings.build_env(cfg)
         assert env["ANTHROPIC_API_KEY"] == "my-api-key"
-        assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
 
     def test_no_credential_injected_when_unconfigured(self, claude_config):
         cfg = claude_config()
         with patch.dict(os.environ, {}, clear=True):
             env = claude_settings.build_env(cfg)
-        assert "ANTHROPIC_API_KEY" not in env
-        assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+        assert env["ANTHROPIC_API_KEY"] == ""
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
 
 
 # ────────────────────────────────────────────────────────────────────

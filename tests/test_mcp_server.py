@@ -208,6 +208,17 @@ async def test_a_save_doesnt_wait_for_slow_indexing(vault, monkeypatch):
             assert "not fully searchable yet" in await _call(session, "memory_save", content="A fact")
 
 
+@pytest.mark.asyncio
+async def test_a_search_doesnt_wait_for_slow_embedding(vault, monkeypatch):
+    monkeypatch.setattr("memclaw.mcp_server._INDEX_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("memclaw.memory.search._EMBEDDING_TIMEOUT_S", 0.05)
+    for name in ("apples", "zebras"):
+        (vault.config.memory_dir / f"{name}.md").write_text(f"A note about {name}")
+    with patch.object(vault.index, "get_embeddings", lambda texts: asyncio.sleep(30)):
+        async with _connect(vault) as session:
+            assert "A note about zebras" in await _call(session, "memory_search", query="zebras")
+
+
 # ── The command ─────────────────────────────────────────────────────
 
 

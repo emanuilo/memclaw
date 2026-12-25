@@ -492,6 +492,22 @@ class TestCursorAgentBackendRuns:
         assert mock_prompt.await_args.kwargs["client"] is client
 
     @pytest.mark.asyncio
+    async def test_run_one_shot_needs_the_hooks_that_block_cursors_tools(self, tmp_path):
+        backend = _backend(tmp_path)
+        with _patched(backend, _make_client()), patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock,
+            return_value=SimpleNamespace(result="x"),
+        ) as prompt:
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert (tmp_path / "m" / ".cursor" / "hooks.json").exists()
+
+            prompt.reset_mock()
+            with patch("memclaw.backends.cursor.backend.install_hooks", return_value=False):
+                with pytest.raises(RuntimeError, match="hooks"):
+                    await backend.run_one_shot(system_prompt="S", user_message="U")
+            prompt.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_run_one_shot_empty_result_raises(self, tmp_path):
         backend = _backend(tmp_path)
         client = _make_client()

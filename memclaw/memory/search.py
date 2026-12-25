@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from .index import MemoryIndex
 # nearly every chunk and only add noise to the BM25 ranking.
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 _MAX_QUERY_TERMS = 32
+# Someone is waiting for the answer; the client would retry for minutes.
+_EMBEDDING_TIMEOUT_S = 10.0
 _STOPWORDS = frozenset("""
 a about after all also am an and any are as at be been before but by can could
 did do does doing don for from had has have he her here hers him his how i if
@@ -94,7 +97,7 @@ class HybridSearch:
         if not self.index.can_embed:
             return None
         try:
-            return await self.index.get_embedding(query)
+            return await asyncio.wait_for(self.index.get_embedding(query), _EMBEDDING_TIMEOUT_S)
         except Exception as exc:
             logger.exception("Searching by keyword only, embedding the query failed: {e}", e=type(exc).__name__)
             return None

@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.panel import Panel
 
 from . import backends, bot, mcp_server
-from .config import MemclawConfig, reload_env_file
+from .config import MemclawConfig, reload_env_file, use_own_environment
 from .memory import MemoryVault
 from .setup import needs_setup, print_logo, run_doctor, run_setup
 
@@ -105,6 +105,9 @@ def search(ctx, query_text, limit):
 def consolidate(ctx, since_date, using):
     """Consolidate daily memory files into MEMORY.md."""
     config: MemclawConfig = ctx.obj["config"]
+    if using:
+        use_own_environment()
+        config = MemclawConfig(memory_dir=config.memory_dir)
     backend = backends.consolidation_backend(config, using)
     if backend is None:
         console.print(f"[red]Error:[/red] {backends.configuration_problem(config)}")
@@ -122,7 +125,10 @@ def consolidate(ctx, since_date, using):
         with console.status("[cyan]Syncing index...[/cyan]"):
             await vault.sync_or_warn()
         with console.status("[cyan]Running consolidation...[/cyan]"):
-            return await vault.consolidate(backend, since=since)
+            try:
+                return await vault.consolidate(backend, since=since)
+            finally:
+                await backend.on_agent_shutdown()
 
     with MemoryVault(config) as vault:
         if asyncio.run(_run(vault)):

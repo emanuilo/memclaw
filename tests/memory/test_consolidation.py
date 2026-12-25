@@ -482,3 +482,11 @@ def test_a_lock_file_made_by_another_user_can_be_locked(tmp_path: Path):
         assert locked
         with file_lock(lock, wait=False) as again:
             assert not again
+
+
+def test_a_drive_that_cant_lock_files_doesnt_stop_memclaw(tmp_path: Path, monkeypatch):
+    def _fail(*_args):
+        raise OSError(9, "Bad file descriptor")
+    monkeypatch.setattr("fcntl.flock", _fail)
+    with file_lock(tmp_path / ".lock", wait=True) as locked:
+        assert locked

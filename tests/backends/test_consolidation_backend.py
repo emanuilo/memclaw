@@ -57,19 +57,6 @@ def test_a_chosen_backend_that_cant_run_isnt_replaced(bin_dir, no_credentials):
     assert consolidation_backend(no_credentials) is None
 
 
-def test_claude_runs_on_the_users_login_not_on_a_key_from_the_environment(tmp_path, monkeypatch, isolate_claude_env):
-    """A coding tool may run with a project's key in its environment."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-projects-key")
-    env_file = tmp_path / ".env"
-    monkeypatch.setattr("memclaw.config.ENV_FILE", env_file)
-    config = MemclawConfig(memory_dir=tmp_path / "m")
-
-    assert consolidation_backend(config, "claude").config.claude.api_key == ""
-    env_file.write_text('ANTHROPIC_API_KEY="saved-for-memclaw"\n')
-    assert consolidation_backend(config, "claude").config.claude.api_key == "saved-for-memclaw"
-    assert config.claude.api_key == "a-projects-key"
-
-
 @pytest.mark.asyncio
 async def test_codex_gets_the_notes_but_no_tools_or_memclaws_key(bin_dir, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "for-embeddings")
@@ -90,3 +77,17 @@ async def test_a_codex_failure_is_raised_not_returned(bin_dir, tmp_path, body):
     _install(bin_dir, "codex", FAKE_CODEX.format(seen=tmp_path, body=body))
     with pytest.raises(RuntimeError, match="not logged in"):
         await CodexOneShot().run_one_shot(system_prompt="", user_message="")
+
+
+@pytest.mark.asyncio
+async def test_codex_runs_on_the_users_login_wherever_it_is_kept(bin_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_API_KEY", "a-projects")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('model = "x"\ncli_auth_credentials_store = "keyring"\n')
+    script = FAKE_CODEX.replace("key=$OPENAI_API_KEY", "key=$CODEX_API_KEY")
+    _install(bin_dir, "codex", script.format(seen=tmp_path, body='echo "the reply" > "$2"'))
+
+    await CodexOneShot().run_one_shot(system_prompt="", user_message="")
+
+    assert (tmp_path / "env").read_text() == "key=\n"
+    assert 'cli_auth_credentials_store="keyring"' in (tmp_path / "args").read_text()

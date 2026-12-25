@@ -10,10 +10,8 @@ Selection at runtime is driven by the `AGENT_BACKEND` env var (mirrored on
 from __future__ import annotations
 
 import shutil
-from copy import copy
 from typing import TYPE_CHECKING
 
-from ..config import env_name, saved_values
 from .base import AgentBackend, TurnRequest, TurnResult
 from .claude import ClaudeAgentBackend
 from .codex import CodexOneShot
@@ -87,19 +85,7 @@ def consolidation_backend(
     using = using or next((name for name in ("claude", "codex") if shutil.which(name)), None)
     if using is None:
         return None
-    return CodexOneShot() if using == "codex" else ClaudeAgentBackend(_with_own_claude_login(config))
-
-
-def _with_own_claude_login(config: "MemclawConfig") -> "MemclawConfig":
-    """*config* with only the Claude credential saved in ~/.memclaw/.env. One
-    in the environment may be a project's or an employer's, as a coding tool
-    runs us; without it, the CLI uses the user's own login."""
-    saved = saved_values()
-    config = copy(config)
-    config.claude = copy(config.claude)
-    for name in ("api_key", "oauth_token"):
-        setattr(config.claude, name, saved.get(env_name(config.claude, name), ""))
-    return config
+    return CodexOneShot() if using == "codex" else ClaudeAgentBackend(config)
 
 
 def status_rows(config: "MemclawConfig") -> list[tuple[str, str]]:

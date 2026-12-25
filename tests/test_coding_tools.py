@@ -254,14 +254,14 @@ def test_a_vault_in_the_environment_wins_over_the_env_file(vault, hook, tmp_path
     assert "- work fact" in text and "personal fact" not in text
 
 
-def test_consolidation_never_gets_a_credential_that_is_only_in_the_tools_environment(
-    vault, hook, tmp_path, monkeypatch,
-):
-    """It may be a project's or an employer's. Cursor passes no `--using`."""
+def test_consolidation_gets_nothing_from_a_projects_environment(vault, hook, tmp_path, monkeypatch):
+    """Else the notes could go to an employer's account or proxy."""
     (tmp_path / "saved.env").write_text('CURSOR_API_KEY="saved-for-memclaw"\n')
     monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "saved.env")
-    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "AGENT_BACKEND", "CURSOR_API_KEY"):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+                 "CODEX_API_KEY", "OPENAI_API_KEY", "AGENT_BACKEND", "CURSOR_API_KEY", "SOMETHING_NEW"):
         monkeypatch.setenv(name, "a-projects")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy")
     environments: list[dict[str, str]] = []
     monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda _, env, **__: environments.append(env))
     _note(vault, YESTERDAY, "A finished day")
@@ -269,7 +269,20 @@ def test_consolidation_never_gets_a_credential_that_is_only_in_the_tools_environ
     hook("session-start", "cursor")
 
     [env] = environments
-    assert "a-projects" not in env.values() and env["CURSOR_API_KEY"] == "saved-for-memclaw"
+    assert "a-projects" not in env.values()
+    assert env["CURSOR_API_KEY"] == "saved-for-memclaw" and env["HTTPS_PROXY"] == "http://proxy"
+    assert env["MEMCLAW_MEMORY_DIR"] == str(vault.memory_dir)
+    assert "/opt/homebrew/bin" in env["PATH"]  # a desktop app's PATH lacks it
+
+
+def test_a_relative_vault_is_the_same_one_for_consolidation(hook, started, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MEMCLAW_MEMORY_DIR", "work-memory")
+    _note(MemclawConfig(), YESTERDAY, "A finished day")
+
+    hook("memory")
+
+    assert started[0][1:3] == ["--memory-dir", str(tmp_path / "work-memory")]
 
 
 def test_an_event_of_a_newer_plugin_is_skipped(hook):

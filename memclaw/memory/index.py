@@ -324,21 +324,15 @@ class MemoryIndex:
         """
         files = self.indexable_files()
         changed = self._forget_missing({str(f) for f in files})
-        to_embed = self._files_without_embeddings() if self.can_embed else set()
         modified = [f for f in files if self._is_modified(f)]
-        for position, md_file in enumerate(modified):
-            try:
-                await self.index_file(md_file)
-            except Exception:
-                # Probably offline: the rest would fail too, so make them
-                # searchable by keyword for now.
-                for other in modified[position + 1:]:
-                    await self.index_file(other, embed=False)
-                raise
-        for path_str in to_embed - {str(f) for f in modified}:
+        # Keyword search first: it takes no network, so every change can be
+        # found even if embedding fails or is stopped halfway.
+        for md_file in modified:
+            await self.index_file(md_file, embed=False)
+        to_embed = self._files_without_embeddings() if self.can_embed else set()
+        for path_str in sorted(to_embed):
             await self.index_file(Path(path_str))
-            changed = True
-        return changed or bool(modified)
+        return changed or bool(modified or to_embed)
 
     def _is_modified(self, file_path: Path) -> bool:
         row = self.db.execute(

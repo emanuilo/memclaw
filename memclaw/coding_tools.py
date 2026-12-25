@@ -32,7 +32,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from .config import MemclawConfig, environment_with_saved_agent, reload_env_file
+from .config import MemclawConfig, own_environment, reload_env_file
 from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
@@ -189,7 +189,7 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
     with open(log, "w") as output:
         subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-            cwd=config.memory_dir, env=environment_with_saved_agent(), start_new_session=True,
+            cwd=config.memory_dir, env=own_environment(), start_new_session=True,
         )
 
 

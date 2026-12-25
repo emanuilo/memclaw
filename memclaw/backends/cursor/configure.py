@@ -54,18 +54,19 @@ def ask_cursor_settings(
     return values, drop_keys
 
 
-def install_hooks(memory_dir: Path, *, log_ready: bool = False) -> None:
+def install_hooks(memory_dir: Path, *, log_ready: bool = False) -> bool:
     """Install or refresh the hooks that restrict the agent to Memclaw's
     tools, warning when they aren't ready (and, with *log_ready*, logging
-    their status when they are)."""
+    their status when they are). Returns whether they are."""
     if ensure_cursor_hooks(memory_dir):
         if log_ready:
             status = cursor_hooks_status(memory_dir)
             logger.info("Cursor tool-restriction hooks: {status}", status=status)
-        return
+        return True
     status = cursor_hooks_status(memory_dir)
     logger.warning(
         "Cursor tool-restriction hooks are not ready ({status}). "
         "Built-in Cursor tools may be used until hooks are installed.",
         status=status,
     )
+    return False

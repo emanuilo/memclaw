@@ -155,7 +155,12 @@ def _quiet_logs() -> None:
 
 async def _search(vault: MemoryVault, query: str, limit: int) -> str:
     # The bot, another client or the user may have changed notes since.
-    await vault.sync_or_warn()
+    # Notes that aren't embedded in time are found by keyword, and the next
+    # search goes on with them.
+    try:
+        await asyncio.wait_for(vault.sync_or_warn(), _INDEX_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("Embedding the notes takes long; the next search continues")
     results = await vault.search(query, limit=limit)
     if not results:
         return "No matching notes found."
