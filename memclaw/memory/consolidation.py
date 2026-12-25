@@ -56,6 +56,10 @@ notes. The details stay where they are — the daily files \
 (memory/YYYY-MM-DD.md) and the other notes are never deleted — and the \
 assistant opens them when a detail is needed.
 
+The daily notes and the current MEMORY.md are your only sources. Anything \
+else you were given about the user or this computer, such as an account's name \
+or email address, was added by the tool running you: never write it down.
+
 You will receive today's date, the daily files to merge in (each under a \
 "### YYYY-MM-DD" header — that entry lives in memory/YYYY-MM-DD.md), a list \
 of the other notes in the vault, and the current MEMORY.md, which may be \

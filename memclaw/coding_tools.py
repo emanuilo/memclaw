@@ -32,7 +32,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from .config import MemclawConfig, process_environment, reload_env_file
+from .config import MemclawConfig, environment_with_saved_agent, reload_env_file
 from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
@@ -83,6 +83,9 @@ def main() -> None:
         os.execv(_memclaw(), ["memclaw", "mcp"])
     try:
         event, tool = sys.argv[1:]
+        if event not in _EVENTS:  # the plugin updates on its own
+            logger.warning("This Memclaw is older than its plugin: run `uv tool upgrade memclaw`")
+            return
         session = _session_id(sys.stdin.read())
         # The user's notes go to the account set in Memclaw, not to a key in
         # the tool's environment.
@@ -186,7 +189,7 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
     with open(log, "w") as output:
         subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-            cwd=config.memory_dir, env=process_environment(), start_new_session=True,
+            cwd=config.memory_dir, env=environment_with_saved_agent(), start_new_session=True,
         )
 
 

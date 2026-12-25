@@ -182,7 +182,7 @@ def test_a_session_id_cant_leave_the_folder(vault, hook):
 
 
 @pytest.mark.parametrize("arguments, stdin", [
-    (["memory"], "{}"), (["unknown", "codex"], "{}"), (["prompt", "codex"], "not json"),
+    (["memory"], "{}"), (["prompt", "codex"], "not json"),
 ])
 def test_a_failing_hook_never_blocks_the_prompt(vault, monkeypatch, arguments, stdin):
     """Exit code 2 would make the tool reject the prompt."""
@@ -252,6 +252,28 @@ def test_a_vault_in_the_environment_wins_over_the_env_file(vault, hook, tmp_path
     text = hook("memory")
 
     assert "- work fact" in text and "personal fact" not in text
+
+
+def test_consolidation_never_gets_a_credential_that_is_only_in_the_tools_environment(
+    vault, hook, tmp_path, monkeypatch,
+):
+    """It may be a project's or an employer's. Cursor passes no `--using`."""
+    (tmp_path / "saved.env").write_text('CURSOR_API_KEY="saved-for-memclaw"\n')
+    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "saved.env")
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "AGENT_BACKEND", "CURSOR_API_KEY"):
+        monkeypatch.setenv(name, "a-projects")
+    environments: list[dict[str, str]] = []
+    monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda _, env, **__: environments.append(env))
+    _note(vault, YESTERDAY, "A finished day")
+
+    hook("session-start", "cursor")
+
+    [env] = environments
+    assert "a-projects" not in env.values() and env["CURSOR_API_KEY"] == "saved-for-memclaw"
+
+
+def test_an_event_of_a_newer_plugin_is_skipped(hook):
+    assert hook("something-new") == ""
 
 
 def test_the_plugins_server_is_the_memclaw_installed_with_the_hook(tmp_path, monkeypatch):

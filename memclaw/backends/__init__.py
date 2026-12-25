@@ -13,7 +13,7 @@ import shutil
 from copy import copy
 from typing import TYPE_CHECKING
 
-from ..config import env_name, read_env_file
+from ..config import env_name, saved_values
 from .base import AgentBackend, TurnRequest, TurnResult
 from .claude import ClaudeAgentBackend
 from .codex import CodexOneShot
@@ -94,7 +94,7 @@ def _with_own_claude_login(config: "MemclawConfig") -> "MemclawConfig":
     """*config* with only the Claude credential saved in ~/.memclaw/.env. One
     in the environment may be a project's or an employer's, as a coding tool
     runs us; without it, the CLI uses the user's own login."""
-    saved = read_env_file()
+    saved = saved_values()
     config = copy(config)
     config.claude = copy(config.claude)
     for name in ("api_key", "oauth_token"):

@@ -27,7 +27,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from .agent_file import ensure_agent_file
 
@@ -313,6 +313,20 @@ def env_name(settings: Settings, name: str) -> str:
 def process_environment() -> dict[str, str]:
     """A copy of this process's environment, to pass on to a child process."""
     return dict(os.environ)
+
+
+def saved_values() -> dict[str, str]:
+    """What ~/.memclaw/.env sets, read the way `load_dotenv` does."""
+    return {name: value or "" for name, value in dotenv_values(ENV_FILE).items()}
+
+
+def environment_with_saved_agent() -> dict[str, str]:
+    """`process_environment()` with only the agent choice and credentials
+    saved in ~/.memclaw/.env. Others may be a project's or an employer's, when
+    a coding tool runs us."""
+    saved = saved_values()
+    agent = {s.env for s in all_settings() if s.group in ("claude", "cursor")} | {"AGENT_BACKEND"}
+    return {k: v for k, v in process_environment().items() if k not in agent or k in saved}
 
 
 def set_environment(values: dict[str, str], drop_keys: Iterable[str] = ()) -> None:

@@ -65,7 +65,7 @@ def test_claude_runs_on_the_users_login_not_on_a_key_from_the_environment(tmp_pa
     config = MemclawConfig(memory_dir=tmp_path / "m")
 
     assert consolidation_backend(config, "claude").config.claude.api_key == ""
-    env_file.write_text("ANTHROPIC_API_KEY=saved-for-memclaw\n")
+    env_file.write_text('ANTHROPIC_API_KEY="saved-for-memclaw"\n')
     assert consolidation_backend(config, "claude").config.claude.api_key == "saved-for-memclaw"
     assert config.claude.api_key == "a-projects-key"
 
