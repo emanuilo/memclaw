@@ -504,6 +504,11 @@ class TestCursorAgentBackendRuns:
             await backend.run_one_shot(system_prompt="S", user_message="U")
             assert policy.read_text() == "a running bot's"
 
+            hooks = tmp_path / "m" / ".cursor" / "hooks.json"
+            hooks.write_text('{"version": 1, "hooks": {}}')  # damaged: put back
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert "beforeShellExecution" in hooks.read_text()
+
             prompt.reset_mock()
             with patch("memclaw.backends.cursor.backend.hooks_ready", return_value=False):
                 with pytest.raises(RuntimeError, match="hooks"):

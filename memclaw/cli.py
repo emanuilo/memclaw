@@ -144,9 +144,16 @@ def rebuild_index(ctx):
     config: MemclawConfig = ctx.obj["config"]
     with MemoryVault(config) as vault:
         changed, stats = asyncio.run(vault.reindex())
+        skipped = vault.index.skipped
 
-    console.print(f"[green]✓[/green] Index {'updated' if changed else 'already up to date'}")
+    if not skipped:
+        console.print(f"[green]✓[/green] Index {'updated' if changed else 'already up to date'}")
     console.print(f"  Chunks: {stats['chunks']}  Files: {stats['files']}")
+    if skipped:
+        console.print("[red]Error:[/red] these notes can't be found, or only by keyword:")
+        for path, reason in skipped.items():
+            console.print(f"  {path}: {reason}", markup=False)
+        raise SystemExit(1)
 
 
 @cli.command()

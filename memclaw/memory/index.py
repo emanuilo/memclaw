@@ -11,7 +11,7 @@ from .chunking import Chunk, chunk_text
 from .lock import file_lock
 from .media import MediaStore
 from ..config import INTERNAL_DIRS, MemclawConfig
-from ..openai_client import OpenAIClient
+from ..openai_client import EMBEDDING_BATCH, OpenAIClient, TextRefusedError
 
 
 def _create_schema(db: sqlite3.Connection) -> None:
@@ -150,10 +150,6 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
-# Texts per embedding request, each at most 4,000 characters.
-_EMBEDDING_BATCH = 32
-
-
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -168,6 +164,11 @@ class MemoryIndex:
     def __init__(self, config: MemclawConfig):
         self.config = config
         self._openai: OpenAIClient | None = None
+        # What the last sync couldn't index, or only for keyword search: the
+        # reason by file.
+        self.skipped: dict[str, str] = {}
+        # Refused files and their modified time then: not asked again.
+        self._refused: dict[str, float] = {}
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
         # Looked up per call, so they always embed the way the index does.
@@ -211,8 +212,8 @@ class MemoryIndex:
         if uncached_indices:
             # In parts: a long note may be over the limit of one request, and
             # a call that is stopped keeps the parts it has.
-            for start in range(0, len(uncached_indices), _EMBEDDING_BATCH):
-                batch = uncached_indices[start:start + _EMBEDDING_BATCH]
+            for start in range(0, len(uncached_indices), EMBEDDING_BATCH):
+                batch = uncached_indices[start:start + EMBEDDING_BATCH]
                 vectors = await self.openai.embed([texts[i] for i in batch], model=model)
                 for idx, vector in zip(batch, vectors):
                     found[idx] = np.array(vector, dtype=np.float32)
@@ -329,6 +330,7 @@ class MemoryIndex:
         """
         files = self.indexable_files()
         changed = self._forget_missing({str(f) for f in files})
+        self.skipped = {}
         # Keyword search first: it takes no network, so every change can be
         # found even if embedding fails or is stopped halfway.
         for md_file in [f for f in files if self._is_modified(f)]:
@@ -339,19 +341,22 @@ class MemoryIndex:
 
     async def _try_index(self, file_path: Path, *, embed: bool) -> bool:
         """`index_file`, unless something is wrong with this one file, which
-        must not keep the others out. Returns whether it worked."""
+        must not keep the others out: then it's added to `skipped`. Returns
+        whether it worked."""
+        path_str = str(file_path)
         try:
+            mtime = file_path.stat().st_mtime
+            if embed and self._refused.get(path_str) == mtime:
+                self.skipped[path_str] = "OpenAI refuses to embed it"
+                return False
             await self.index_file(file_path, embed=embed)
             return True
-        except (OSError, UnicodeError) as exc:
-            reason = type(exc).__name__
-        except Exception as exc:
-            # 400: OpenAI refuses this text. Anything else, such as being
-            # offline, would fail for the other files too.
-            if getattr(exc, "status_code", None) != 400:
-                raise
-            reason = "OpenAI refuses to embed it"
-        logger.warning("Could not index {name}: {reason}", name=file_path.name, reason=reason)
+        except TextRefusedError as exc:
+            self._refused[path_str] = mtime
+            self.skipped[path_str] = str(exc)
+        except (OSError, UnicodeDecodeError) as exc:
+            self.skipped[path_str] = type(exc).__name__
+        logger.warning("Could not index {name}: {reason}", name=file_path.name, reason=self.skipped[path_str])
         return False
 
     def _is_modified(self, file_path: Path) -> bool:

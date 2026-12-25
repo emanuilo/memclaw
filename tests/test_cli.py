@@ -104,6 +104,13 @@ def test_save_then_search_then_index(tmp_path: Path):
     assert "Chunks: 2  Files: 2" in output
 
 
+def test_index_names_the_notes_it_could_not_index(tmp_path: Path):
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "old.md").write_bytes("caf\u00e9".encode("latin-1"))
+    output = _run(tmp_path, "index", exit_code=1)
+    assert "UnicodeDecodeError" in output and "up to date" not in output
+
+
 def test_search_with_nothing_saved(tmp_path: Path):
     assert "No matching memories found." in _run(tmp_path, "search", "anything")
 

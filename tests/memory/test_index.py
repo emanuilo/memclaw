@@ -13,6 +13,7 @@ import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import MemoryIndex, PdfMeta
+from memclaw.openai_client import TextRefusedError
 
 
 @pytest.fixture
@@ -210,19 +211,21 @@ class TestIndexScope:
         (cfg.memory_dir / "a.md").write_bytes("caf\u00e9".encode("latin-1"))
         (cfg.memory_dir / "b.md").write_text("- refused")
         (cfg.memory_dir / "c.md").write_text("- a good note")
-        embed = idx.openai.embed
+        embed, asked = idx.openai.embed, []
 
         async def _embed(texts, *, model):
+            asked.extend(texts)
             if "- refused" in texts:
-                error = RuntimeError("too long")
-                error.status_code = 400
-                raise error
+                raise TextRefusedError("too long")
             return await embed(texts, model=model)
         with patch.object(idx.openai, "embed", _embed):
             assert await idx.sync()
+            embedded = dict(idx.db.execute("SELECT content, embedding IS NOT NULL FROM chunks"))
+            assert embedded["- refused"] == 0 and embedded["- a good note"] == 1
 
-        embedded = dict(idx.db.execute("SELECT content, embedding IS NOT NULL FROM chunks"))
-        assert embedded["- refused"] == 0 and embedded["- a good note"] == 1
+            assert not await idx.sync()
+        assert asked.count("- refused") == 1
+        assert {Path(p).name for p in idx.skipped} == {"a.md", "b.md"}
 
     @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):

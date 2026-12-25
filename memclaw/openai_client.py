@@ -17,22 +17,33 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 
 CHAT_MODEL = "gpt-5-mini"
 EMBEDDING_MODEL = "text-embedding-3-small"
 WHISPER_MODEL = "whisper-1"
 
+# Texts to embed in one request: OpenAI limits a request's texts and tokens.
+EMBEDDING_BATCH = 32
+
+
+class TextRefusedError(Exception):
+    """OpenAI won't embed these texts, however often it's asked."""
+
 
 class OpenAIClient:
-    """The OpenAI calls Memclaw makes. Errors from the SDK are raised as is."""
+    """The OpenAI calls Memclaw makes. Errors from the SDK are raised as is,
+    except `TextRefusedError`."""
 
     def __init__(self, api_key: str):
         self._sdk = AsyncOpenAI(api_key=api_key)
 
     async def embed(self, texts: list[str], *, model: str = EMBEDDING_MODEL) -> list[list[float]]:
-        """One embedding vector per text, in order."""
-        response = await self._sdk.embeddings.create(model=model, input=texts)
+        """One embedding vector per text, in order; at most `EMBEDDING_BATCH`."""
+        try:
+            response = await self._sdk.embeddings.create(model=model, input=texts)
+        except BadRequestError as exc:
+            raise TextRefusedError("OpenAI refuses to embed it") from exc
         return [item.embedding for item in response.data]
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str:
