@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from contextlib import contextmanager
@@ -524,6 +525,12 @@ class TestCursorAgentBackendRuns:
             other.unlink()  # that install is gone
             await backend.run_one_shot(system_prompt="S", user_message="U")
             assert hooks.read_text() == good[hooks]
+            # A policy that blocks less, or an old one, is replaced but for the port.
+            for key, value in (("cursor_builtin_tool_names", []), ("memclaw_tool_names", ["Write"]),
+                               ("allowed_mcp_provider", "other"), ("hooks_version", 1)):
+                policy.write_text(json.dumps(json.loads(good[policy]) | {key: value}))
+                await backend.run_one_shot(system_prompt="S", user_message="U")
+                assert policy.read_text() == good[policy]
             policy.write_text("{")
             await backend.run_one_shot(system_prompt="S", user_message="U")
             assert "17373" in policy.read_text()
