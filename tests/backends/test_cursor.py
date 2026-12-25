@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -513,6 +514,16 @@ class TestCursorAgentBackendRuns:
                 script.write_text("# memclaw-hooks-version: 9")
                 await backend.run_one_shot(system_prompt="S", user_message="U")
                 assert {path: path.read_text() for path in good} == good
+            # So does what another install of Memclaw wrote for its own bot.
+            other = tmp_path / "python3"
+            other.symlink_to(sys.executable)
+            hooks.write_text(good[hooks].replace(sys.executable, str(other)))
+            policy.write_text(good[policy].replace('"memory_search"', '"memory_search_v2"'))
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert str(other) in hooks.read_text() and "memory_search_v2" in policy.read_text()
+            other.unlink()  # that install is gone
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert hooks.read_text() == good[hooks]
             policy.write_text("{")
             await backend.run_one_shot(system_prompt="S", user_message="U")
             assert "17373" in policy.read_text()

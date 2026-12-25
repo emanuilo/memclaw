@@ -35,8 +35,9 @@ def cursor_hook_policy_path(memory_dir: Path) -> Path:
     return cursor_hooks_dir(memory_dir) / "hooks" / _HOOK_POLICY_JSON
 
 
-def _packaged_defaults() -> Path:
-    return Path(str(importlib.resources.files("memclaw.defaults") / "cursor_hooks"))
+def _packaged_script() -> str:
+    folder = importlib.resources.files("memclaw.defaults") / "cursor_hooks"
+    return (folder / _HOOK_SCRIPT).read_text(encoding="utf-8")
 
 
 def _installed_hook_version(script_path: Path) -> int | None:
@@ -56,20 +57,23 @@ def _write(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def _policy_port(memory_dir: Path) -> int | None:
-    """The MCP port in the installed policy, if it can be read."""
+def _installed_policy(memory_dir: Path) -> dict | None:
+    """The installed policy, if it has everything the hook script needs."""
     try:
-        port = json.loads(cursor_hook_policy_path(memory_dir).read_text(encoding="utf-8"))["mcp_http_port"]
-    except (OSError, ValueError, KeyError, TypeError):
+        policy = json.loads(cursor_hook_policy_path(memory_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
-    return port if isinstance(port, int) else None
+    expected = hook_policy_payload(mcp_http_port=0)
+    if not isinstance(policy, dict) or any(type(policy.get(k)) is not type(v) for k, v in expected.items()):
+        return None
+    return policy if policy["hooks_version"] == HOOKS_VERSION else None
 
 
-def _write_hooks_json(memory_dir: Path, script_path: Path) -> None:
-    """Write hooks.json with an absolute command path for reliable execution."""
-    command = f"{sys.executable} {script_path}"
+def _hooks_config(python: str, script_path: Path) -> dict:
+    """What hooks.json holds: an absolute command path for reliable execution."""
+    command = f"{python} {script_path}"
     hook_entry = {"command": command, "failClosed": True}
-    config = {
+    return {
         "version": 1,
         "hooks": {
             "preToolUse": [
@@ -85,7 +89,24 @@ def _write_hooks_json(memory_dir: Path, script_path: Path) -> None:
             "beforeShellExecution": [hook_entry],
         },
     }
-    _write(cursor_hooks_json_path(memory_dir), json.dumps(config, indent=2) + "\n")
+
+
+def _hooks_intact(memory_dir: Path) -> bool:
+    """Whether the files are what Memclaw installs, for any port, tool list
+    and Python that exists."""
+    script_path = cursor_hook_script_path(memory_dir).resolve()
+    try:
+        config = json.loads(cursor_hooks_json_path(memory_dir).read_text(encoding="utf-8"))
+        python = config["hooks"]["beforeShellExecution"][0]["command"].removesuffix(f" {script_path}")
+        script = script_path.read_text(encoding="utf-8")
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):  # missing, or of another shape
+        return False
+    return (
+        config == _hooks_config(python, script_path)
+        and Path(python).name.startswith("python") and os.access(python, os.X_OK)
+        and script == _packaged_script()
+        and _installed_policy(memory_dir) is not None
+    )
 
 
 def cursor_hooks_installed(memory_dir: Path) -> bool:
@@ -102,22 +123,25 @@ def cursor_hooks_installed(memory_dir: Path) -> bool:
     return _installed_hook_version(script_path) == HOOKS_VERSION
 
 
-def ensure_cursor_hooks(memory_dir: Path, *, keep_port: bool = False) -> bool:
-    """Install or refresh Cursor hooks under *memory_dir*. *keep_port* is for
-    a process that isn't the bot: a running bot's MCP port stays allowed.
+def ensure_cursor_hooks(memory_dir: Path, *, keep_intact: bool = False) -> bool:
+    """Install or refresh Cursor hooks under *memory_dir*. *keep_intact* is
+    for a process that isn't the bot: files that are right stay as they are,
+    since a running bot uses them, and a repair keeps the bot's port.
 
     Returns True when hooks are ready to use after this call.
     """
     memory_dir = Path(memory_dir)
-    cursor_hook_script_path(memory_dir).parent.mkdir(parents=True, exist_ok=True)
-
+    if keep_intact and _hooks_intact(memory_dir):
+        return True
     script_path = cursor_hook_script_path(memory_dir)
-    _write(script_path, (_packaged_defaults() / _HOOK_SCRIPT).read_text(encoding="utf-8"))
-    port = _policy_port(memory_dir) if keep_port else None
-    if port is None:
-        port = MemclawConfig(memory_dir=memory_dir).cursor.mcp_http_port
-    _write(cursor_hook_policy_path(memory_dir), json.dumps(hook_policy_payload(mcp_http_port=port), indent=2) + "\n")
-    _write_hooks_json(memory_dir, script_path.resolve())
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    policy = _installed_policy(memory_dir) if keep_intact else None
+    if policy is None:
+        policy = hook_policy_payload(mcp_http_port=MemclawConfig(memory_dir=memory_dir).cursor.mcp_http_port)
+    _write(script_path, _packaged_script())
+    _write(cursor_hook_policy_path(memory_dir), json.dumps(policy, indent=2) + "\n")
+    config = _hooks_config(sys.executable, script_path.resolve())
+    _write(cursor_hooks_json_path(memory_dir), json.dumps(config, indent=2) + "\n")
 
     return cursor_hooks_installed(memory_dir)
 
