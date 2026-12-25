@@ -187,11 +187,20 @@ class SlackSettings(Settings):
         return _split(self.allowed_users)
 
 
+# Also set by whoever uses the coding-tool plugin with another vault: its
+# commands take no `--memory-dir`.
+_MEMORY_DIR = Setting("MEMCLAW_MEMORY_DIR", parse=Path)
+
+
+def _default_memory_dir() -> Path:
+    return Path(os.environ.get(_MEMORY_DIR.env) or Path.home() / ".memclaw")
+
+
 @dataclass
 class MemclawConfig(Settings):
     """Configuration for Memclaw memory assistant."""
 
-    memory_dir: Path = field(default_factory=lambda: Path.home() / ".memclaw")
+    memory_dir: Path = field(default_factory=_default_memory_dir, metadata={"setting": _MEMORY_DIR})
     # Which agent backend to use (see memclaw.backends.REGISTRY). Empty
     # resolves to the default backend at runtime.
     agent_backend: str = setting("AGENT_BACKEND")
@@ -319,8 +328,13 @@ def set_environment(values: dict[str, str], drop_keys: Iterable[str] = ()) -> No
 
 def reload_env_file() -> None:
     """Load ~/.memclaw/.env again, its values winning over the environment
-    (after the setup wizard has just written it)."""
+    (after the setup wizard has just written it). Only the vault stays the one
+    the environment names: it may be there to keep a work tool out of the
+    user's own."""
+    memory_dir = os.environ.get(_MEMORY_DIR.env)
     load_dotenv(ENV_FILE, override=True)
+    if memory_dir:
+        os.environ[_MEMORY_DIR.env] = memory_dir
 
 
 def read_env_file() -> dict[str, str]:

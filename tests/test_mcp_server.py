@@ -57,7 +57,7 @@ async def test_offers_only_the_three_memory_tools(vault):
 
     assert set(tools) == {"memory_search", "memory_read", "memory_save"}
     guidance = tools["memory_save"].description
-    assert "Never save passwords" in guidance and "progress logs" in guidance
+    assert "Never save passwords" in guidance and "task progress" in guidance
 
 
 @pytest.mark.asyncio
@@ -194,7 +194,7 @@ async def test_a_save_succeeds_when_indexing_fails(vault):
     with patch.object(vault.index, "get_embeddings", AsyncMock(side_effect=RuntimeError("offline"))):
         async with _connect(vault) as session:
             reply = await _call(session, "memory_save", content="Kept while offline")
-    assert "not searchable yet" in reply
+    assert "not fully searchable yet" in reply
 
     async with _connect(vault) as session:
         assert "Kept while offline" in await _call(session, "memory_search", query="kept offline")
@@ -205,7 +205,7 @@ async def test_a_save_doesnt_wait_for_slow_indexing(vault, monkeypatch):
     monkeypatch.setattr("memclaw.mcp_server._INDEX_TIMEOUT_S", 0.05)
     with patch.object(vault.index, "get_embeddings", lambda texts: asyncio.sleep(30)):
         async with _connect(vault) as session:
-            assert "not searchable yet" in await _call(session, "memory_save", content="A fact")
+            assert "not fully searchable yet" in await _call(session, "memory_save", content="A fact")
 
 
 # ── The command ─────────────────────────────────────────────────────
@@ -226,7 +226,7 @@ async def test_the_command_over_stdio_keeps_text_out_of_its_logs(tmp_path: Path)
         async with stdio_client(params, errlog=errlog) as streams, ClientSession(*streams) as session:
             await session.initialize()
             await _call(session, "memory_save", content="zebra-content")
-            await _call_error(session, "memory_search", query="zebra-query")
+            assert "zebra-content" in await _call(session, "memory_search", query="zebra-query zebra-content")
             # Invalid on purpose: the MCP library would log the whole message.
             await _call_error(session, "memory_search", query=["zebra-invalid"])
 
@@ -247,11 +247,19 @@ def test_the_command_uses_memclaws_own_key(tmp_path: Path, monkeypatch):
     assert serve.call_args.args[0].openai.api_key == "memclaws-own"
 
 
-def test_the_command_needs_the_openai_key(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "missing.env")
-    monkeypatch.setenv("OPENAI_API_KEY", "")
-    result = CliRunner().invoke(cli, ["--memory-dir", str(tmp_path / "m"), "mcp"], obj={})
+@pytest.mark.asyncio
+async def test_without_a_key_notes_are_found_by_keyword(tmp_path: Path):
+    """`memclaw mcp` in a new home, with nothing set up."""
+    env = {**os.environ, "HOME": str(tmp_path), "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "http://127.0.0.1:9/v1",
+           "MEMCLAW_MEMORY_DIR": str(tmp_path / "elsewhere")}
+    params = StdioServerParameters(
+        command=sys.executable, env=env, args=["-c", "from memclaw.cli import cli; cli()", "mcp"],
+    )
+    async with stdio_client(params) as streams, ClientSession(*streams) as session:
+        await session.initialize()
+        saved = await _call(session, "memory_save", content="Prefers pnpm over npm")
+        assert "not searchable" not in saved
+        assert "Prefers pnpm" in await _call(session, "memory_search", query="which one, pnpm?")
 
-    assert result.exit_code == 1
-    assert "OPENAI_API_KEY" in result.stderr
-    assert result.stdout == ""
+    assert list((tmp_path / "elsewhere" / "memory").glob("*.md"))
+    assert not (tmp_path / ".memclaw").exists()

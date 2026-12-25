@@ -1,0 +1,16 @@
+{
+  "name": "memclaw",
+  "owner": {
+    "name": "Emanuilo Jovanovic"
+  },
+  "metadata": {
+    "description": "Memclaw, your personal memory, for Cursor"
+  },
+  "plugins": [
+    {
+      "name": "memclaw",
+      "source": "plugin",
+      "description": "Memclaw's memory of you in every session: loads it at the start, reminds the agent to save, and keeps it tidy"
+    }
+  ]
+}

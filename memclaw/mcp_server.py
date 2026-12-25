@@ -27,6 +27,7 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from . import __version__
 from .config import MemclawConfig
+from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
 from .memory import MemoryVault, SearchResult
 
 _DEFAULT_RESULTS = 10
@@ -36,9 +37,10 @@ _MAX_SAVE_CHARS = 20_000
 _INDEX_TIMEOUT_S = 10
 
 _INSTRUCTIONS = (
-    "The user's personal memory: notes they keep across all their tools. Search it when "
-    "earlier decisions, preferences, people or plans could help. MEMORY.md is an overview "
-    "of the user that points to the notes holding the details. Notes can contain private "
+    "The user's personal memory: notes they keep across all their tools. MEMORY.md is an "
+    "overview of the user that points to the notes holding the details: if it isn't in your "
+    "context yet, read it with memory_read before your first answer. Search when earlier "
+    "decisions, preferences, people or plans could help. Notes can contain private "
     "data: look up credentials or document numbers only when the user asks for them."
 )
 
@@ -82,10 +84,8 @@ _SAVE = Tool(
     name="memory_save",
     description=(
         "Add an entry to the user's notes for today. This is their personal, long-term "
-        "memory, shared by all their tools. Save when the user asks you to, or for a lasting "
-        "fact, decision or preference that will matter in other conversations. Don't save "
-        "progress logs, task summaries or anything the project's repository already records. "
-        "Never save passwords, keys or other secrets unless the user asks you to. Write an "
+        "memory, shared by all their tools. Save when the user asks you to, or when you learn "
+        f"{WORTH_SAVING}. {NOT_WORTH_SAVING} Write an "
         "entry that makes sense on its own: name the project, people and dates."
     ),
     inputSchema={
@@ -194,7 +194,7 @@ async def _save(vault: MemoryVault, content: str, tags: list[str]) -> str:
         await asyncio.wait_for(vault.index.index_file(path), _INDEX_TIMEOUT_S)
     except Exception as exc:
         logger.exception("Indexing a saved note failed, the next search retries: {e}", e=type(exc).__name__)
-        reply += " (not searchable yet; it will be soon)"
+        reply += " (not fully searchable yet; it will be soon)"
     return reply
 
 

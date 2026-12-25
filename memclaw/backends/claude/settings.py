@@ -105,6 +105,8 @@ def build_env(config: "MemclawConfig") -> dict[str, str]:
 
     - subscription → CLAUDE_CODE_OAUTH_TOKEN, billed against the Claude plan.
     - api_key      → ANTHROPIC_API_KEY, billed against Console credits.
+
+    With neither, the CLI uses the login of the user's own Claude Code, if any.
     """
     env = {
         k: v for k, v in process_environment().items()
@@ -115,6 +117,8 @@ def build_env(config: "MemclawConfig") -> dict[str, str]:
             "CLAUDE_CODE_USE_FOUNDRY",
         )
     }
+    # Claude Code's own notes about the folder it runs in are not Memclaw's.
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     mode = claude_auth_mode(config)
     if mode == "subscription":
         env["CLAUDE_CODE_OAUTH_TOKEN"] = config.claude.oauth_token

@@ -1,0 +1,46 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook memory codex",
+            "timeout": 30,
+            "additionalContextLimit": 8000
+          },
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook recent-notes codex",
+            "timeout": 30,
+            "additionalContextLimit": 8000
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook prompt codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*memory_save",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook saved codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

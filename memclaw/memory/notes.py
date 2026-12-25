@@ -90,7 +90,10 @@ class MemoryStore:
             m = self._DAILY_RE.match(path.name)
             if m is None:
                 continue
-            file_date = date.fromisoformat(m.group(1))
+            try:
+                file_date = date.fromisoformat(m.group(1))
+            except ValueError:  # not a day, e.g. 2026-13-01
+                continue
             if consolidated_through is not None and file_date <= consolidated_through:
                 continue
             daily_files.append((file_date, path))

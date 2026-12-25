@@ -48,6 +48,7 @@ dependencies = [
 
 [project.scripts]
 memclaw = "memclaw.cli:cli"
+memclaw-hook = "memclaw.coding_tools:main"
 
 [project.urls]
 Repository = "https://github.com/emanuilo/memclaw"
@@ -205,8 +206,9 @@ layers = [
     # the terminal, plus what they share.
     "bot",
     # Platform-agnostic assistant: wires backends, tools and storage together.
-    # Next to it, the memory alone for other AI tools (`memclaw mcp`).
-    "agent | mcp_server",
+    # Next to it, the memory alone for other AI tools: `memclaw mcp`, and the
+    # hooks of the coding-tool plugin (`memclaw-hook`).
+    "agent | mcp_server | coding_tools",
     # AI agent backends (Claude, Cursor) and their MCP plumbing.
     "backends",
     # The memory tools the agent can call.
@@ -290,6 +292,7 @@ protected_modules = [
     "memclaw.memory.chunking",
     "memclaw.memory.consolidation",
     "memclaw.memory.index",
+    "memclaw.memory.lock",
     "memclaw.memory.media",
     "memclaw.memory.notes",
     "memclaw.memory.refs",
@@ -313,7 +316,8 @@ layers = [
     "notes | index | refs",
     # Splitting a note into chunks, used by index; the photos and PDFs kept
     # from chat, in the index's database (index.media). Independent.
-    "chunking | media",
+    # Locks between processes, for the index and consolidation.
+    "chunking | media | lock",
 ]
 # A new module inside memclaw.memory must be placed in a layer above.
 exhaustive = true
@@ -355,6 +359,7 @@ type = "protected"
 protected_modules = [
     # Packages: their modules are protected with them.
     "memclaw.backends.claude",
+    "memclaw.backends.codex",
     "memclaw.backends.cursor",
     "memclaw.backends.mcp_bridge",
     "memclaw.backends.mcp_tools",

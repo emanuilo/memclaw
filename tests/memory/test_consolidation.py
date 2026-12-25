@@ -20,6 +20,7 @@ from loguru import logger
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import Consolidator, MemoryIndex, MemoryStore
 from memclaw.memory.consolidation import _CONSOLIDATION_BUDGET_CHARS as BUDGET
+from memclaw.memory.lock import file_lock
 
 # The smallest reply that is a MEMORY.md (the prompt's required headings).
 VALID = "# Personal Memory\n\n## Index\n"
@@ -443,3 +444,41 @@ class TestSchedule:
     async def test_aclose_without_a_run_is_a_no_op(self, consolidator):
         await consolidator.aclose()
         consolidator.cancel()
+
+
+class TestLock:
+    async def _waiting(self, cfg, fake_backend):
+        _daily(cfg, date.today() - timedelta(days=1), "a note")
+        fake_backend.one_shot_response = VALID
+
+    @pytest.mark.asyncio
+    async def test_two_processes_dont_consolidate_at_once(self, cfg, fake_backend, consolidator):
+        """The bot and a coding tool's session start may both want to."""
+        await self._waiting(cfg, fake_backend)
+        with file_lock(cfg.memory_dir / ".consolidation.lock", wait=False) as held_by_another:
+            assert held_by_another
+            assert not await consolidator.consolidate(force=True)
+            assert fake_backend.one_shot_calls == []
+
+        assert await consolidator.consolidate(force=True)
+
+    @pytest.mark.asyncio
+    async def test_a_failure_releases_the_lock(self, cfg, fake_backend, consolidator):
+        await self._waiting(cfg, fake_backend)
+        fake_backend.one_shot_response = "API Error"
+        with pytest.raises(RuntimeError):
+            await consolidator.consolidate(force=True)
+
+        fake_backend.one_shot_response = VALID
+        assert await consolidator.consolidate(force=True)
+
+
+def test_a_lock_file_made_by_another_user_can_be_locked(tmp_path: Path):
+    """In Docker, a command run as root leaves one the bot can't write to."""
+    lock = tmp_path / ".lock"
+    lock.touch()
+    lock.chmod(0o444)
+    with file_lock(lock, wait=False) as locked:
+        assert locked
+        with file_lock(lock, wait=False) as again:
+            assert not again

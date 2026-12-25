@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import os
 import sqlite3
 from pathlib import Path
@@ -175,7 +176,7 @@ class TestIndexScope:
         assert idx.get_stats()["chunks"] == 0
 
     @pytest.mark.asyncio
-    async def test_failed_embedding_keeps_previous_chunks(self, cfg: MemclawConfig, idx: MemoryIndex):
+    async def test_failed_embedding_still_stores_the_new_text(self, cfg: MemclawConfig, idx: MemoryIndex):
         path = cfg.memory_dir / "todos.md"
         path.write_text("- buy milk")
         await idx.index_file(path)
@@ -184,7 +185,23 @@ class TestIndexScope:
         with pytest.raises(RuntimeError):
             await idx.index_file(path)
         contents = [r[0] for r in idx.db.execute("SELECT content FROM chunks")]
-        assert contents == ["- buy milk"]
+        assert contents == ["- buy bread"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_sync_makes_every_file_findable_and_the_next_embeds_them(
+        self, cfg: MemclawConfig, idx: MemoryIndex,
+    ):
+        for name in ("a", "b", "c"):
+            (cfg.memory_dir / f"{name}.md").write_text(f"- note {name}")
+        with patch.object(idx, "get_embeddings", AsyncMock(side_effect=RuntimeError("OpenAI down"))):
+            with pytest.raises(RuntimeError):
+                await idx.sync()
+        contents = {r[0] for r in idx.db.execute("SELECT content FROM chunks")}
+        assert {"- note a", "- note b", "- note c"} <= contents
+
+        assert await idx.sync()
+        missing = idx.db.execute("SELECT COUNT(*) FROM chunks WHERE embedding IS NULL").fetchone()[0]
+        assert missing == 0
 
     @pytest.mark.asyncio
     async def test_sync_reindexes_a_file_with_an_older_mtime(self, cfg: MemclawConfig, idx: MemoryIndex):
@@ -322,3 +339,25 @@ async def test_an_entry_added_while_a_note_is_read_is_indexed_next(
 
     chunks = [row[0] for row in idx.db.execute("SELECT content FROM chunks WHERE file_path = ?", (str(note),))]
     assert any("Second entry" in chunk for chunk in chunks)
+
+
+def _open_vault(folder: str, together, results) -> None:
+    config = MemclawConfig(memory_dir=Path(folder))
+    together.wait()
+    try:
+        MemoryIndex(config).close()
+        results.put("opened")
+    except Exception as exc:
+        results.put(repr(exc))
+
+
+def test_several_processes_can_open_a_new_vault_at_once(tmp_path: Path):
+    """A coding tool starts `memclaw mcp` and a consolidation together."""
+    spawn = multiprocessing.get_context("spawn")
+    together, results = spawn.Barrier(6), spawn.Queue()
+    openers = [spawn.Process(target=_open_vault, args=(str(tmp_path / "new"), together, results)) for _ in range(6)]
+    for opener in openers:
+        opener.start()
+    assert [results.get(timeout=30) for _ in openers] == ["opened"] * 6
+    for opener in openers:
+        opener.join()

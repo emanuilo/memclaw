@@ -116,7 +116,7 @@ Started a new conversation.
 
 ### Direct commands
 
-These work without the agent — only the OpenAI key is needed.
+These work without the bot. Without an OpenAI key, search is by keyword only.
 
 ```bash
 memclaw save "Meeting at 3pm with the design team about the rebrand"

@@ -106,14 +106,19 @@ def test_search_with_nothing_saved(tmp_path: Path):
 
 
 @pytest.mark.parametrize("args", [["save", "a note"], ["search", "a query"], ["index"]])
-def test_commands_that_embed_need_the_openai_key(tmp_path: Path, monkeypatch, args):
+def test_the_commands_work_without_the_openai_key(tmp_path: Path, monkeypatch, args):
     monkeypatch.setenv("OPENAI_API_KEY", "")
+    _run(tmp_path, *args)
 
-    output = _run(tmp_path, *args, exit_code=1)
+
+def test_the_bots_need_the_openai_key(tmp_path: Path, monkeypatch, fake_backend):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr("memclaw.cli.needs_setup", lambda: False)
+
+    output = _run(tmp_path, exit_code=1)
 
     assert "Error: OPENAI_API_KEY is not set." in output
     assert "Run memclaw configure to set it." in output
-    assert not list((tmp_path / "m" / "memory").glob("*.md"))
 
 
 # ── consolidate ─────────────────────────────────────────────────────
@@ -132,7 +137,7 @@ def test_consolidate_runs_with_the_chosen_backend(tmp_path: Path, fake_backend):
 
 
 def test_consolidate_with_nothing_to_do(tmp_path: Path, fake_backend):
-    assert "No daily files to consolidate." in _run(tmp_path, "consolidate")
+    assert "Nothing to consolidate" in _run(tmp_path, "consolidate")
 
 
 def test_consolidate_rejects_a_bad_date(tmp_path: Path, fake_backend):
@@ -149,7 +154,8 @@ def test_an_unknown_backend_is_named(tmp_path: Path, monkeypatch):
     assert "Available: claude, cursor." in " ".join(output.split())
 
 
-def test_a_backend_without_credentials_says_what_to_set(tmp_path: Path):
+def test_a_backend_without_credentials_says_what_to_set(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("PATH", "")  # neither claude nor codex is installed
     output = _run(tmp_path, "consolidate", exit_code=1)
 
     assert "Error: no Claude credential is configured." in output

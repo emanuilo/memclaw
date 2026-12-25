@@ -56,7 +56,7 @@ The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-m
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
 - The current local date and time (used for dates and reminders).
-- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md hits are skipped since MEMORY.md is already in the system prompt. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message.
+- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md hits are skipped since MEMORY.md is already in the system prompt. If OpenAI is unreachable, they are found by keyword only.
 - **Delivered reminders** — reminders that fired in this chat since the last message, so the agent has context if you reply to one.
 - **Updated AGENTS.md / MEMORY.md** — see below.
 
@@ -81,6 +81,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes
+├── .coding-tools/             # The plugin's prompt counts and last consolidation log
 └── memory/
     ├── 2025-03-01.md          # Daily log for March 1
     ├── 2025-03-02.md          # Daily log for March 2
@@ -117,7 +118,10 @@ Daily files accumulate over time. Consolidation is a periodic process that disti
 **When it runs:**
 
 - Automatically, in the background after a reply, once a past day has notes that aren't consolidated yet — in practice after your first message of the next day you wrote in (days without notes cost nothing; after a few quiet days it catches up in one call). `consolidation_threshold` (default 1) raises the number of pending days to wait for. At most one consolidation runs at a time; a failure is logged and retried after a reply an hour or more later. A failed backend call (network down, auth, rate limit) is a failure, not a reply: the error text the CLI returns is never written to MEMORY.md, and the consolidation marker doesn't move. The same goes for a reply that isn't a MEMORY.md (see step 4).
-- Manually, via the `memclaw consolidate` CLI command (which forces it regardless of count).
+- Automatically, in the background, when a coding tool with the [Memclaw plugin](mcp.md) starts a session and a past day is waiting. The plugin's hook (`memclaw/coding_tools.py`) starts `memclaw consolidate --using claude` or `codex`, at most once an hour.
+- Manually, via the `memclaw consolidate` CLI command (which forces it regardless of count). Without a configured backend it uses the login of your installed Claude Code or Codex.
+
+These are separate processes, so a run holds a lock (`.consolidation.lock`) from reading the marker to writing MEMORY.md. A second one that finds it taken does nothing.
 
 Today's file is never consolidated: it is still being written to, and marking it done would skip everything saved later that day. It is picked up once the day is over.
 
@@ -200,7 +204,7 @@ Search can be restricted to a specific file by passing a `file_filter` string. I
 
 For each search call, the pipeline runs in this order:
 
-1. **Embed the query** using OpenAI.
+1. **Embed the query** using OpenAI. Without an API key, or if the call fails, this step and the next are skipped, and the keyword matches are the candidates.
 2. **Vector search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 3. **Keyword search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 4. **Merge + file filter** — combine and score using weighted blend, keeping only the filtered file if requested.
@@ -232,13 +236,15 @@ Every `.md` file under `~/.memclaw/` — MEMORY.md, the daily files, and files t
 
 Files are chunked per entry: the `---` line `memory_save` writes after each entry ends a chunk, so a search hit is one entry, without the text or heading of the entry before it. A heading starts a new chunk once the current one is half full. Only an entry longer than ~300 words is split by size, with 60 words of overlap and its heading repeated on each part. No chunk is longer than 4000 characters, so a long line without spaces can't exceed what the embedding model accepts.
 
-Re-indexing a file fetches its embeddings first and then swaps its chunks in one transaction, so a failed embedding call leaves the previous chunks in place. A file emptied on disk loses its chunks.
+Without an OpenAI key, chunks are stored without an embedding (unless the cache has it) and found by keyword; the first sync with a key embeds them. The bots always need the key.
+
+Re-indexing a file fetches its embeddings first and then swaps its chunks in one transaction. If the embedding call fails, the new chunks are stored without the missing embeddings, and the next sync adds them. A file emptied on disk loses its chunks.
 
 ### Index Sync Strategy
 
 Rather than scanning the entire filesystem on every search, indexing is event-driven:
 
-- **Write-time indexing:** When the agent saves a memory (or writes a `.md` file with `file_write`), that file is indexed immediately after writing. If indexing fails (e.g. OpenAI is unreachable), the write still counts as saved and the next sync indexes it.
+- **Write-time indexing:** When the agent saves a memory (or writes a `.md` file with `file_write`), that file is indexed immediately after writing. If embedding fails (e.g. OpenAI is unreachable), the write still counts as saved, keyword search finds it, and the next sync embeds it.
 - **Startup sync:** A full filesystem scan runs once when the agent starts, catching any changes made while it was offline (any mtime change, including a file restored with an older mtime). A failed startup sync is logged and doesn't stop the agent.
 - **Background sync (bots):** A periodic task runs every 60 seconds to pick up external edits without blocking the search path. Failures are logged and retried on the next tick.
 - **Search path:** No sync. Search trusts that the index is up-to-date from the above mechanisms. The exception is `memclaw mcp`, which may run without the bot: it syncs before each search.
@@ -275,7 +281,7 @@ All of the above is the `memclaw/memory/` package. Other code imports what its `
 | `index.py` | `MemoryIndex`: the SQLite database (chunks, embeddings and their cache, the FTS5 index). With `media.py`, the only code here that runs SQL |
 | `media.py` | `MediaStore` (`index.media`): the photos and PDFs kept from chat, in the index's `media` table. A file sent again keeps its row; a new caption is added to it and re-embedded |
 | `search.py` | `HybridSearch`: the search pipeline (merge, decay, MMR). It reads the index through `MemoryIndex` methods |
-| `consolidation.py`, `refs.py` | `Consolidator`: writes MEMORY.md and checks its references |
+| `consolidation.py`, `refs.py`, `lock.py` | `Consolidator`: writes MEMORY.md, checks its references, and keeps other processes from doing it at the same time |
 | `vault.py` | `MemoryVault`: the notes and the index opened together, one method per one-off command (`memclaw save`, `search`, `index`, `consolidate`, `status`). `memclaw mcp` keeps one open while it runs |
 
 ---
