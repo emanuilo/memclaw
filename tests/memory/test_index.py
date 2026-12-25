@@ -228,25 +228,33 @@ class TestIndexScope:
         assert {Path(p).name for p in idx.skipped} == {"a.md", "b.md"}
 
     @pytest.mark.asyncio
-    async def test_a_refused_text_costs_only_itself(self, idx: MemoryIndex):
+    @pytest.mark.parametrize("bad", [{7}, {0, 1}, {31, 32, 49}])
+    async def test_a_refused_text_costs_only_itself(self, idx: MemoryIndex, bad: set[int]):
         embed = idx.openai.embed
 
         async def _embed(texts, *, model):
-            if "part 7" in texts:
+            if any(f"part {i}" in texts for i in bad):
                 raise TextRefusedError("too long")
             return await embed(texts, model=model)
         texts = [f"part {i}" for i in range(50)]
         with patch.object(idx.openai, "embed", _embed), pytest.raises(TextRefusedError):
             await idx.get_embeddings(texts)
-        assert set(range(50)) - set(idx._cached_embeddings(texts)) == {7}
+        assert set(range(50)) - set(idx._cached_embeddings(texts)) == bad
 
     @pytest.mark.asyncio
-    async def test_a_refusal_that_isnt_about_the_texts_ends_soon(self, idx: MemoryIndex):
-        """E.g. a model the project may not use: every text would be tried."""
-        refuse = AsyncMock(side_effect=TextRefusedError("unknown model"))
-        with patch.object(idx.openai, "embed", refuse), pytest.raises(TextRefusedError):
+    @pytest.mark.parametrize("accepted", [0, 1])
+    async def test_when_openai_refuses_everything_it_stops_at_once(self, idx: MemoryIndex, accepted: int):
+        """E.g. a billing limit, reached before or while a long note is embedded."""
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(texts)
+            if len(calls) > accepted:
+                raise TextRefusedError("billing limit")
+            return await embed(texts, model=model)
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(TextRefusedError):
             await idx.get_embeddings([f"part {i}" for i in range(320)])
-        assert refuse.await_count < 10
+        assert len(calls) == accepted + 2
 
     @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
