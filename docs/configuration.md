@@ -41,11 +41,22 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 - Requests bill per token against your Cursor plan (or pay-as-you-go overage rates once your plan limit is reached), and the cost is logged with each turn.
 - One Cursor SDK bridge process serves all chats, and each chat keeps one local Cursor agent open across turns. The agent stores its conversation under `~/.cursor` and is resumed after a restart.
 
+### Models for background calls
+
+Two calls run outside your chat, on the same backend:
+
+| | Claude | Cursor |
+|---|---|---|
+| **Link summaries** | Sonnet 5.5 at `low` effort | the chat model |
+| **Memory consolidation** | `CLAUDE_CONSOLIDATION_MODEL` | the chat model |
+
+Neither gets Memclaw's tools. With Cursor, link summaries are skipped when the hooks that block its built-in tools aren't installed.
+
 ## Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `OPENAI_API_KEY` | Yes | Embeddings, link summaries and voice transcription |
+| `OPENAI_API_KEY` | Yes | Embeddings and voice transcription |
 | `CLAUDE_CODE_OAUTH_TOKEN` | One of these two | Claude subscription token from `claude setup-token` |
 | `ANTHROPIC_API_KEY` | One of these two | Anthropic API key (`sk-ant-…`), pay-as-you-go |
 | `CLAUDE_MODEL` | Optional | Claude model to run (defaults to `claude-sonnet-5-5`; also set by `/model`) |

@@ -3,8 +3,9 @@
 A backend wraps a specific agent SDK (Claude Agent SDK, Cursor SDK, OpenAI
 Agents SDK, ...) and exposes a uniform surface to MemclawAgent. The protocol
 is intentionally narrow: it covers one-shot text generation (used for memory
-consolidation), a full agentic turn with tool access (used for every user
-message), per-chat conversation sessions, and model / effort selection.
+consolidation and link summaries), a full agentic turn with tool access (used
+for every user message), per-chat conversation sessions, and model / effort
+selection.
 
 Conversations live in the backend's own session, keyed by a ``session_key``
 MemclawAgent derives from the chat. MemclawAgent persists the session id a
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from loguru import logger
 
@@ -32,6 +33,10 @@ if TYPE_CHECKING:
     from ..config import MemclawConfig
     from ..tools import ToolExecutor
     from .model_selection import ModelInfo
+
+
+# What a one-shot call is for; the backend picks the model by it.
+OneShotTask = Literal["consolidation", "link_summary"]
 
 
 @dataclass
@@ -190,11 +195,16 @@ class AgentBackend(Protocol):
     async def run_one_shot(
         self,
         *,
+        task: OneShotTask,
         system_prompt: str,
         user_message: str,
     ) -> str:
         """Single-turn, tool-free LLM call. Returns the response text; raises
-        if the call failed, rather than returning an error message as text."""
+        if the call failed, rather than returning an error message as text.
+
+        A "link_summary" message holds the text of a web page, which nobody
+        vetted: a backend that can't be sure the call has no tools must raise.
+        """
         ...
 
     async def run_turn(self, request: TurnRequest, tool_executor: "ToolExecutor") -> TurnResult:
@@ -243,4 +253,4 @@ class AgentBackend(Protocol):
 
 # Subclasses register themselves through this attribute name; see
 # memclaw/backends/__init__.py.
-__all__ = ["AgentBackend", "TurnRequest", "TurnResult"]
+__all__ = ["AgentBackend", "OneShotTask", "TurnRequest", "TurnResult"]

@@ -10,11 +10,10 @@ from memclaw.setup import doctor
 from memclaw.setup.doctor import print_probe_report
 
 
-def _report(chat_ok: bool) -> ProbeReport:
+def _report(voice_ok: bool) -> ProbeReport:
     return ProbeReport(
         ProbeOutcome("Embeddings (search)", "text-embedding-3-small", True),
-        ProbeOutcome("Chat (link summaries)", "gpt-4o-mini", chat_ok, None if chat_ok else "no access"),
-        ProbeOutcome("Audio (voice messages)", "whisper-1", True),
+        ProbeOutcome("Audio (voice messages)", "whisper-1", voice_ok, None if voice_ok else "no access"),
     )
 
 
@@ -25,16 +24,16 @@ def _console() -> Console:
 class TestProbeReport:
     def test_all_models_reachable(self):
         console = _console()
-        print_probe_report(_report(chat_ok=True), console)
+        print_probe_report(_report(voice_ok=True), console)
         text = console.export_text()
-        assert text.count("✓") == 3 and "✗" not in text
+        assert text.count("✓") == 2 and "✗" not in text
         assert "Enable the missing models" not in text
 
     def test_a_missing_model_shows_its_error_and_where_to_enable_it(self):
         console = _console()
-        print_probe_report(_report(chat_ok=False), console)
+        print_probe_report(_report(voice_ok=False), console)
         text = console.export_text()
-        assert "✗ Chat (link summaries)  (gpt-4o-mini)" in text
+        assert "✗ Audio (voice messages)  (whisper-1)" in text
         assert "no access" in text
         assert "platform.openai.com/settings/organization/limits" in text
 
@@ -60,12 +59,12 @@ class TestCheckOpenAI:
 
 class TestRunDoctor:
     def test_prints_the_report_and_says_whether_all_models_work(self):
-        for chat_ok in (True, False):
+        for voice_ok in (True, False):
             console = _console()
 
-            async def _probe(_key, chat_ok=chat_ok):
-                return _report(chat_ok)
+            async def _probe(_key, voice_ok=voice_ok):
+                return _report(voice_ok)
 
             with patch.object(doctor, "probe_openai", _probe):
-                assert doctor.run_doctor("sk-1", console) is chat_ok
+                assert doctor.run_doctor("sk-1", console) is voice_ok
             assert "OpenAI model access" in console.export_text()

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from ..base import TurnRequest, TurnResult
+from ..base import OneShotTask, TurnRequest, TurnResult
 from ..model_selection import ModelInfo, ModelSelectionMixin
 from .cli import ClaudeCli
 from .configure import ask_claude_settings
@@ -22,6 +22,7 @@ from .settings import (
     resolve_consolidation,
     resolve_effort,
     resolve_model,
+    resolve_one_shot,
 )
 
 if TYPE_CHECKING:
@@ -143,11 +144,11 @@ class ClaudeAgentBackend(ModelSelectionMixin):
     async def run_one_shot(
         self,
         *,
+        task: OneShotTask,
         system_prompt: str,
         user_message: str,
     ) -> str:
-        # Only memory consolidation uses one-shot calls.
-        model, effort = resolve_consolidation(self.config)
+        model, effort = resolve_one_shot(self.config, task)
         return await self._cli.ask_once(
             model=model, effort=effort, system_prompt=system_prompt, user_message=user_message,
         )

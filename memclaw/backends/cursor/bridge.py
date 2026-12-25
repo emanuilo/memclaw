@@ -42,6 +42,7 @@ class CursorBridge:
         self._cwd = cwd
         self.client: Any = None  # launched lazily
         self._lock = asyncio.Lock()
+        self._launching: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()  # stderr drains
 
     async def launch(self) -> Any:
@@ -75,8 +76,32 @@ class CursorBridge:
                     logger.warning("Cursor SDK bridge exited ({rc}); relaunching", rc=process.returncode)
                     await self.drop(client)
             if self.client is None:
-                self.client = await self.launch()
+                self.client = await self._launched()
             return self.client
+
+    async def _launched(self) -> Any:
+        """A new bridge's client. A caller that gives up (a link summary's
+        time limit) doesn't stop the launch, which would leave the process
+        running with nobody to close it: the next caller picks it up."""
+        if self._launching is None:
+            self._launching = asyncio.create_task(self.launch())
+        try:
+            client = await asyncio.shield(self._launching)
+        except Exception:
+            self._launching = None
+            raise
+        self._launching = None
+        return client
+
+    async def close(self) -> None:
+        """Shut the bridge down, also one that is still starting."""
+        if self._launching is not None:
+            try:
+                await self.get()
+            except Exception as exc:
+                logger.exception("The Cursor SDK bridge failed to start: {exc}", exc=exc)
+        if self.client is not None:
+            await self.drop(self.client)
 
     async def drop(self, client: Any) -> None:
         """Shut *client*'s bridge down; the next call launches a new one."""
