@@ -9,6 +9,8 @@ agent by id.
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from loguru import logger
@@ -260,29 +262,30 @@ class CursorAgentBackend(ModelSelectionMixin):
 
         if not self._api_key:
             raise RuntimeError("CURSOR_API_KEY is not configured")
-        # Notes may hold text from anywhere, and without the hooks the model
-        # could act on it with Cursor's own tools.
-        if not install_hooks(self.config.memory_dir, keep_intact=True):
-            raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
 
         prompt = build_combined_prompt(
             system_prompt=system_prompt,
             user_message=user_message,
         )
-        options = agent_options(
-            api_key=self._api_key,
-            cwd=self._cwd,
-            model=await self._model_selection(),
-        )
-
-        client = await self._bridge.get()
-        try:
-            text = await prompt_once(prompt, options, client)
-        except CursorAgentError as exc:
-            if bridge_failed(exc):
-                await self._bridge.drop(client)
-            logger.error("Cursor SDK one-shot failed: {msg}", msg=exc.message)
-            raise RuntimeError(f"Cursor SDK error: {exc.message}") from exc
+        model = await self._model_selection()
+        # Notes may hold text from anywhere, so the hooks must block Cursor's
+        # own tools. In a folder of our own they are sure to be right, and the
+        # ones a running bot uses in the vault stay as they are.
+        with tempfile.TemporaryDirectory(prefix="memclaw-", ignore_cleanup_errors=True) as temporary:
+            folder = Path(temporary).resolve()
+            if not install_hooks(folder):
+                raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
+            bridge = CursorBridge(str(folder))
+            try:
+                client = await bridge.get()
+                options = agent_options(api_key=self._api_key, cwd=str(folder), model=model)
+                text = await prompt_once(prompt, options, client)
+            except CursorAgentError as exc:
+                logger.error("Cursor SDK one-shot failed: {msg}", msg=exc.message)
+                raise RuntimeError(f"Cursor SDK error: {exc.message}") from exc
+            finally:
+                if bridge.client is not None:
+                    await bridge.drop(bridge.client)
         if not text.strip():
             # Consolidation would write a placeholder reply over MEMORY.md.
             raise RuntimeError("Cursor SDK one-shot returned no text")
