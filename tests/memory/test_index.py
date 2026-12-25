@@ -241,6 +241,14 @@ class TestIndexScope:
         assert set(range(50)) - set(idx._cached_embeddings(texts)) == {7}
 
     @pytest.mark.asyncio
+    async def test_a_refusal_that_isnt_about_the_texts_ends_soon(self, idx: MemoryIndex):
+        """E.g. a model the project may not use: every text would be tried."""
+        refuse = AsyncMock(side_effect=TextRefusedError("unknown model"))
+        with patch.object(idx.openai, "embed", refuse), pytest.raises(TextRefusedError):
+            await idx.get_embeddings([f"part {i}" for i in range(320)])
+        assert refuse.await_count < 10
+
+    @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
         embed, calls = idx.openai.embed, []
 

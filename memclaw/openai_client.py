@@ -77,7 +77,9 @@ async def embed_in_parts(
     """Embed any number of texts: after each request, the vectors it gave with
     their text's position. In parts, as a long note may be over the limit of
     one request, and a caller that is stopped has the parts so far. Refused
-    texts are left out, with the reason added to *refusals*."""
+    texts are left out, with the reason added to *refusals*; raises it if
+    nothing is accepted, as then it isn't about the texts."""
+    accepted = False
     parts = [
         range(start, min(start + EMBEDDING_BATCH, len(texts)))
         for start in range(0, len(texts), EMBEDDING_BATCH)
@@ -89,10 +91,13 @@ async def embed_in_parts(
         except TextRefusedError as exc:
             if len(part) == 1:
                 refusals.append(exc)
+                if len(refusals) > 1 and not accepted:
+                    raise
             else:  # find the texts at fault
                 half = len(part) // 2
                 parts[:0] = [part[:half], part[half:]]
             continue
+        accepted = True
         yield list(zip(part, vectors))
 
 

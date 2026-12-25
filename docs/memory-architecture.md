@@ -119,7 +119,7 @@ Daily files accumulate over time. Consolidation is a periodic process that disti
 
 - Automatically, in the background after a reply, once a past day has notes that aren't consolidated yet — in practice after your first message of the next day you wrote in (days without notes cost nothing; after a few quiet days it catches up in one call). `consolidation_threshold` (default 1) raises the number of pending days to wait for. At most one consolidation runs at a time; a failure is logged and retried after a reply an hour or more later. A failed backend call (network down, auth, rate limit) is a failure, not a reply: the error text the CLI returns is never written to MEMORY.md, and the consolidation marker doesn't move. The same goes for a reply that isn't a MEMORY.md (see step 4).
 - Automatically, in the background, when a coding tool with the [Memclaw plugin](mcp.md) starts a session and a past day is waiting. The plugin's hook (`memclaw/coding_tools.py`) starts `memclaw consolidate --using claude` or `codex`, at most once an hour.
-- Manually, via the `memclaw consolidate` CLI command (which forces it regardless of count). Without a configured backend it uses the login of your installed Claude Code or Codex.
+- Manually, via the `memclaw consolidate` CLI command (which forces it regardless of count). Without a configured backend it uses the login of your installed Claude Code or Codex. Run by hand, it uses the settings and credentials of your shell, like every command; in a project's shell, add `--using claude` or `--using codex` to use only your own login.
 
 These are separate processes, so a run holds a lock (`.consolidation.lock`) from reading the marker to writing MEMORY.md. A second one that finds it taken does nothing.
 
