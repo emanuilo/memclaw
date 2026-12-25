@@ -10,7 +10,7 @@ from loguru import logger
 from rich.prompt import Prompt
 
 from ...terminal_input import masked_input
-from .hooks import cursor_hooks_status, ensure_cursor_hooks, repair_cursor_hooks
+from .hooks import cursor_hooks_status, ensure_cursor_hooks
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -54,23 +54,20 @@ def ask_cursor_settings(
     return values, drop_keys
 
 
-def hooks_ready(memory_dir: Path) -> bool:
-    """Whether the hooks are there, installing or repairing them if not."""
-    return repair_cursor_hooks(memory_dir)
-
-
-def install_hooks(memory_dir: Path, *, log_ready: bool = False) -> None:
+def install_hooks(memory_dir: Path, *, log_ready: bool = False, keep_port: bool = False) -> bool:
     """Install or refresh the hooks that restrict the agent to Memclaw's
     tools, warning when they aren't ready (and, with *log_ready*, logging
-    their status when they are)."""
-    if ensure_cursor_hooks(memory_dir):
+    their status when they are). *keep_port*: see `ensure_cursor_hooks`.
+    Returns whether they are ready."""
+    if ensure_cursor_hooks(memory_dir, keep_port=keep_port):
         if log_ready:
             status = cursor_hooks_status(memory_dir)
             logger.info("Cursor tool-restriction hooks: {status}", status=status)
-        return
+        return True
     status = cursor_hooks_status(memory_dir)
     logger.warning(
         "Cursor tool-restriction hooks are not ready ({status}). "
         "Built-in Cursor tools may be used until hooks are installed.",
         status=status,
     )
+    return False

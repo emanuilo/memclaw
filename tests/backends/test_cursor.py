@@ -499,20 +499,26 @@ class TestCursorAgentBackendRuns:
             return_value=SimpleNamespace(result="x"),
         ) as prompt:
             await backend.run_one_shot(system_prompt="S", user_message="U")
-            policy = tmp_path / "m" / ".cursor" / "hooks" / "hook_policy.json"
-            policy.write_text("a running bot's")
-            await backend.run_one_shot(system_prompt="S", user_message="U")
-            assert policy.read_text() == "a running bot's"
-
-            hooks = tmp_path / "m" / ".cursor" / "hooks.json"
-            good = hooks.read_text()
-            for damaged in ('{"version": 1, "hooks": {}}', "[]", '{"hooks": null}', good.replace("true", "false")):
+            folder = tmp_path / "m" / ".cursor"
+            policy, hooks, script = (
+                folder / "hooks" / "hook_policy.json", folder / "hooks.json",
+                folder / "hooks" / "allow_memclaw_tools.py",
+            )
+            # A running bot's port stays; anything damaged is put back.
+            policy.write_text(policy.read_text().replace("17373", "18000"))
+            good = {path: path.read_text() for path in (policy, hooks, script)}
+            assert "18000" in good[policy]
+            for damaged in ("{}", "[]", good[hooks].replace("true", "false"), good[hooks].replace(str(script), "/old.py")):
                 hooks.write_text(damaged)
+                script.write_text("# memclaw-hooks-version: 9")
                 await backend.run_one_shot(system_prompt="S", user_message="U")
-                assert hooks.read_text() == good and policy.read_text() == "a running bot's"
+                assert {path: path.read_text() for path in good} == good
+            policy.write_text("{")
+            await backend.run_one_shot(system_prompt="S", user_message="U")
+            assert "17373" in policy.read_text()
 
             prompt.reset_mock()
-            with patch("memclaw.backends.cursor.backend.hooks_ready", return_value=False):
+            with patch("memclaw.backends.cursor.backend.install_hooks", return_value=False):
                 with pytest.raises(RuntimeError, match="hooks"):
                     await backend.run_one_shot(system_prompt="S", user_message="U")
             prompt.assert_not_awaited()
