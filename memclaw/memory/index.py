@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import sqlite3
 from pathlib import Path
@@ -8,7 +9,7 @@ import numpy as np
 from loguru import logger
 
 from .chunking import Chunk, chunk_text
-from .media import MediaStore
+from .media import Failures, MediaStore
 from ..config import MemclawConfig
 from ..openai_client import EMBEDDING_MODEL
 from ..search_voice import SearchVoice, build_search_voice
@@ -159,6 +160,19 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
+def _drop_embeddings_of_other_sizes(db: sqlite3.Connection, media: MediaStore, model: str) -> None:
+    """Forget vectors that can't be *model*'s, the current one: a Memclaw still
+    running on the old settings may have added some after the switch."""
+    row = db.execute(
+        "SELECT length(embedding) FROM embedding_cache WHERE model = ? LIMIT 1", (model,),
+    ).fetchone()
+    if row is None:
+        return
+    with db:
+        db.execute("UPDATE chunks SET embedding = NULL WHERE length(embedding) != ?", row)
+        media.drop_embeddings(keep_size=row[0])
+
+
 class MemoryIndex:
     """SQLite-based index with FTS5 keyword search and numpy vector search.
 
@@ -169,6 +183,7 @@ class MemoryIndex:
     def __init__(self, config: MemclawConfig):
         self.config = config
         self._models: SearchVoice | None = None
+        self._syncing = asyncio.Lock()
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
         # Looked up per call, so they always embed the way the index does.
@@ -345,10 +360,17 @@ class MemoryIndex:
         """Re-index any memory files that have changed since last indexed,
         and everything after a switch to another embedding model.
 
-        Returns True if anything was updated.
+        Returns True if anything was updated. A file that can't be indexed
+        doesn't stop the others; its error is raised at the end.
         """
+        async with self._syncing:
+            return await self._sync()
+
+    async def _sync(self) -> bool:
         self._drop_other_models_embeddings()
+        _drop_embeddings_of_other_sizes(self.db, self.media, self.models.embedding_model)
         changed = False
+        failures = Failures()
         files = self.indexable_files()
         without_embeddings = self._files_without_embeddings()
         for md_file in files:
@@ -358,7 +380,7 @@ class MemoryIndex:
                 (str(md_file),),
             ).fetchone()
             if row is None or mtime != row[0] or str(md_file) in without_embeddings:
-                await self.index_file(md_file)
+                await failures.run(self.index_file(md_file))
                 changed = True
 
         # Remove entries for deleted (or no longer indexable) files
@@ -372,7 +394,9 @@ class MemoryIndex:
 
         if changed:
             self.db.commit()
-        return await self.media.embed_missing() or changed
+        changed = await self.media.embed_missing(failures) or changed
+        failures.raise_first()
+        return changed
 
     # ------------------------------------------------------------------
     # Queries for HybridSearch
@@ -387,10 +411,12 @@ class MemoryIndex:
         ).fetchone()
         return count, max_id
 
-    def chunk_embeddings(self) -> list[tuple[int, np.ndarray]]:
-        """(chunk id, embedding) of every chunk that has one."""
+    def chunk_embeddings(self, size: int) -> list[tuple[int, np.ndarray]]:
+        """(chunk id, embedding) of every chunk that has one with *size*
+        numbers, the size of the query's."""
         rows = self.db.execute(
-            "SELECT id, embedding FROM chunks WHERE embedding IS NOT NULL"
+            "SELECT id, embedding FROM chunks WHERE length(embedding) = ?",
+            (size * np.dtype(np.float32).itemsize,),
         ).fetchall()
         return [(chunk_id, self.deserialize_embedding(blob)) for chunk_id, blob in rows]
 

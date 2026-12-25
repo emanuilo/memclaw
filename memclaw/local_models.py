@@ -17,8 +17,9 @@ import asyncio
 import io
 import threading
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -68,7 +69,15 @@ WHISPER = ModelFiles(
 DOWNLOAD_SIZE = "1.3 GB"
 
 _MAX_TOKENS = 512  # what multilingual-e5-small reads of a text
-_BATCH = 8  # texts embedded at once; keeps memory use low
+_OVERLAP = 50  # tokens a longer text's windows share
+_BATCH = 8  # windows embedded at once; keeps memory use low
+_PAD = 1  # multilingual-e5-small's padding token
+
+
+def is_supported() -> bool:
+    """Whether the libraries are installed: pyproject.toml leaves them out on
+    systems they aren't made for."""
+    return all(find_spec(name) for name in ("onnxruntime", "faster_whisper"))
 
 
 class ModelDownloadError(Exception):
@@ -121,27 +130,29 @@ class LocalModels:
 
                 folder = EMBEDDING.download(self._dir) / "onnx"
                 tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-                tokenizer.enable_truncation(_MAX_TOKENS)
-                tokenizer.enable_padding(pad_id=tokenizer.token_to_id("<pad>"))
+                tokenizer.enable_truncation(_MAX_TOKENS, stride=_OVERLAP)
                 session = InferenceSession(
                     str(folder / "model.onnx"), providers=["CPUExecutionProvider"])
                 self._embedder = (tokenizer, session)
             return self._embedder
 
     def _embed(self, texts: list[str]) -> list[list[float]]:
+        """A text longer than the model reads at once is cut into windows; its
+        vector is the mean of theirs, so its end can be found too."""
         tokenizer, session = self._load_embedder()
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), _BATCH):
-            encoded = tokenizer.encode_batch(texts[start:start + _BATCH])
-            ids = np.array([e.ids for e in encoded], dtype=np.int64)
-            mask = np.array([e.attention_mask for e in encoded], dtype=np.int64)
-            inputs: dict[str, Any] = {
-                "input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids),
-            }
-            wanted = {i.name for i in session.get_inputs()}
-            [tokens, *_] = session.run(None, {k: v for k, v in inputs.items() if k in wanted})
-            vectors.extend(_mean_vectors(np.asarray(tokens), mask).tolist())
-        return vectors
+        windows: list[list[int]] = []
+        owners: list[int] = []  # the index of each window's text
+        for i, text in enumerate(texts):
+            encoded = tokenizer.encode(text)
+            for window in (encoded, *encoded.overflowing):
+                windows.append(window.ids)
+                owners.append(i)
+        vectors = np.concatenate([
+            _run(session, windows[start:start + _BATCH])
+            for start in range(0, len(windows), _BATCH)
+        ])
+        means = np.stack([vectors[np.array(owners) == i].mean(axis=0) for i in range(len(texts))])
+        return _unit(means).tolist()
 
     def _transcribe(self, audio: bytes) -> str:
         # Loaded for each message (about half a second) rather than kept: it
@@ -157,9 +168,24 @@ class LocalModels:
             return " ".join(segment.text.strip() for segment in segments)
 
 
+def _run(session: InferenceSession, windows: list[list[int]]) -> np.ndarray:
+    """The model's vector for each window (a list of token ids)."""
+    ids = np.full((len(windows), max(map(len, windows))), _PAD, dtype=np.int64)
+    for row, window in zip(ids, windows):
+        row[:len(window)] = window
+    mask = (ids != _PAD).astype(np.int64)
+    inputs = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+    wanted = {i.name for i in session.get_inputs()}
+    [tokens, *_] = session.run(None, {k: v for k, v in inputs.items() if k in wanted})
+    return _mean_vectors(np.asarray(tokens), mask)
+
+
 def _mean_vectors(tokens: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Each text's vector: the mean of its real (not padding) tokens'
+    """Each window's vector: the mean of its real (not padding) tokens'
     vectors, scaled to length 1."""
     weights = mask[:, :, None].astype(np.float32)
-    means = (tokens * weights).sum(axis=1) / weights.sum(axis=1)
-    return means / np.linalg.norm(means, axis=1, keepdims=True)
+    return _unit((tokens * weights).sum(axis=1) / weights.sum(axis=1))
+
+
+def _unit(vectors: np.ndarray) -> np.ndarray:
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)

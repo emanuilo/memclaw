@@ -66,6 +66,16 @@ async def test_search_finds_meaning_across_languages(tmp_path: Path, models_dir:
 
 
 @pytest.mark.asyncio
+async def test_the_end_of_a_long_text_counts(models_dir: Path):
+    """2,000 words, far over what the model reads at once: two texts that
+    differ only in their last sentence don't get the same vector."""
+    filler = "We talked about the weather and the garden. " * 250
+    first, second = await LocalModels(models_dir).embed(
+        [f"passage: {filler}{end}" for end in ("Mum is allergic to penicillin.", "The car is red.")])
+    assert first != second
+
+
+@pytest.mark.asyncio
 async def test_transcription_runs(models_dir: Path):
     text = await LocalModels(models_dir).transcribe(
         silent_wav(), filename="probe.wav", mime_type="audio/wav")

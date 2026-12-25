@@ -25,6 +25,18 @@ async def test_failed_summary_is_no_summary():
 
 
 @pytest.mark.asyncio
+async def test_without_openai_the_pages_of_a_message_share_a_limit(monkeypatch):
+    links = LinkProcessor(None)
+
+    async def _fetch(url):
+        return "x" * 5000
+
+    monkeypatch.setattr(links, "fetch_content", _fetch)
+    found = await links.process_links(" ".join(f"https://a.com/{n}" for n in range(20)))
+    assert sum(len(link["content"]) for link in found) == 10_000
+
+
+@pytest.mark.asyncio
 async def test_without_openai_the_page_text_is_handed_over(monkeypatch):
     links = LinkProcessor(None)
     pages = {"https://a.com": "page text", "https://b.org": None}

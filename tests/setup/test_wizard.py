@@ -127,6 +127,12 @@ class TestSetupPickers:
             assert ask.call_args.kwargs["default"] == default
             assert chosen == saved.get("SEARCH_VOICE_BACKEND", "openai")
 
+    def test_search_voice_is_not_asked_where_local_models_cannot_run(self, monkeypatch):
+        monkeypatch.setattr(setup, "is_supported", lambda: False)
+        with patch("memclaw.terminal_input.Prompt.ask") as ask:
+            assert setup._select_search_voice({"SEARCH_VOICE_BACKEND": "local"}) == "openai"
+        ask.assert_not_called()
+
     def test_platform_defaults_to_the_saved_one(self):
         with patch("memclaw.terminal_input.Prompt.ask", return_value="3") as ask:
             platform = setup._select_platform({"MEMCLAW_PLATFORM": "whatsapp"})

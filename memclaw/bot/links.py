@@ -13,6 +13,11 @@ from loguru import logger
 from ..openai_client import OpenAIClient
 
 
+# Without summaries, the page texts of one message share this many characters:
+# they stay in the conversation, like a PDF's text.
+_MAX_CONTENT_CHARS = 10_000
+
+
 class LinkProcessor:
     """Extract URLs from text, fetch page content, and generate summaries."""
 
@@ -109,4 +114,8 @@ class LinkProcessor:
             summary = await self.summarize(content, url, self.openai) if content else None
             results.append({"url": url, "summary": summary})
 
+        if self.openai is None:
+            fetched = [r for r in results if r["content"]]
+            for result in fetched:
+                result["content"] = result["content"][:_MAX_CONTENT_CHARS // len(fetched)]
         return results

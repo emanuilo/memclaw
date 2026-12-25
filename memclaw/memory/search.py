@@ -101,7 +101,7 @@ class HybridSearch:
             return []
 
         if self._embedding_cache is None or version != self._cache_key:
-            rows = self.index.chunk_embeddings()
+            rows = self.index.chunk_embeddings(query_embedding.size)
             if not rows:
                 return []
             ids = [chunk_id for chunk_id, _ in rows]

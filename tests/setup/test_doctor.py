@@ -79,6 +79,13 @@ class TestLocal:
         assert "✓ Embeddings (search)" in text and "✗ Audio (voice messages)" in text
         assert "bad audio" in text and "platform.openai.com" not in text
 
+    def test_an_unsupported_system_is_explained(self, local, console):
+        with patch.object(doctor, "is_supported", return_value=False), \
+                patch.object(LocalModels, "download") as download:
+            assert doctor.ensure_local_models(local, console) is False
+        download.assert_not_called()
+        assert "Python 3.13" in console.export_text()
+
     def test_nothing_is_downloaded_twice(self, local, console):
         with patch.object(LocalModels, "is_downloaded", return_value=True), \
                 patch.object(LocalModels, "download") as download:

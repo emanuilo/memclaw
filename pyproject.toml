@@ -44,13 +44,15 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "neonize>=0.3.16",
     "pypdf[crypto]>=7.2.0",
-    # Local memory search and voice transcription (local_models.py).
-    "onnxruntime>=1.20",
-    "tokenizers>=0.20",
-    "huggingface-hub>=0.25",
-    "faster-whisper>=1.2,<2",
+    # Local memory search and voice transcription (local_models.py). Left out
+    # where onnxruntime has no wheels (Python 3.15, and 3.14 on Intel Macs), so
+    # Memclaw still installs there; setup then only offers OpenAI.
+    "onnxruntime>=1.20 ; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
+    "tokenizers>=0.20 ; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
+    "huggingface-hub>=0.25 ; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
+    "faster-whisper>=1.2,<2 ; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
     # Used by faster-whisper, whose 1.2.1 can't decode audio with av 19.
-    "av>=12,<19",
+    "av>=12,<19 ; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
 ]
 
 [project.scripts]

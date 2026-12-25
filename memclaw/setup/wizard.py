@@ -17,7 +17,7 @@ from ..config import (
     write_env_file,
 )
 from ..bot import PLATFORMS as CHAT_PLATFORMS
-from ..local_models import DOWNLOAD_SIZE
+from ..local_models import DOWNLOAD_SIZE, is_supported
 from ..terminal_input import choose, masked_input
 from .doctor import check_after_setup
 
@@ -142,7 +142,10 @@ SEARCH_VOICE: list[tuple[str, str]] = [
 
 
 def _select_search_voice(existing: dict[str, str]) -> str:
-    """Pick what runs memory search and voice transcription."""
+    """Pick what runs memory search and voice transcription. Not asked where
+    local models can't run."""
+    if not is_supported():
+        return "openai"
     current = existing.get("SEARCH_VOICE_BACKEND", "")
     default = next((i for i, (name, _) in enumerate(SEARCH_VOICE) if name == current), 0)
     index = choose(

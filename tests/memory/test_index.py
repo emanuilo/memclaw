@@ -267,12 +267,12 @@ class TestSearchQueries:
     @pytest.mark.asyncio
     async def test_chunks_and_their_embeddings(self, cfg: MemclawConfig, idx: MemoryIndex):
         assert idx.embeddings_version() == (0, 0)
-        assert idx.chunk_embeddings() == []
+        assert idx.chunk_embeddings(1536) == []
         path = cfg.memory_subdir / "2026-01-01.md"
         path.write_text("## 10:00 - Note\n\nmy dog is called Max\n\n---\n")
         await idx.index_file(path)
 
-        [(chunk_id, emb)] = idx.chunk_embeddings()
+        [(chunk_id, emb)] = idx.chunk_embeddings(1536)
         assert idx.embeddings_version() == (1, chunk_id)
         assert emb.dtype == np.float32
         chunk = idx.get_chunk(chunk_id)
@@ -332,7 +332,7 @@ class TestModelSwitch:
         assert await index.sync() is True
         assert "passage: the spare key is under the flowerpot" in local.texts
         assert "passage: the lease" in local.texts
-        assert {emb.size for _, emb in index.chunk_embeddings()} == {3}
+        assert len(index.chunk_embeddings(3)) == index.get_stats()["chunks"]
         assert index.media.search(await index.get_query_embedding("lease"))[0]["media_ref"] == "/f.pdf"
         assert local.texts[-1] == "query: lease"
         assert not index.needs_embedding()
@@ -358,6 +358,48 @@ class TestModelSwitch:
         await index.sync()
         assert not index.needs_embedding()
         index.close()
+
+    @pytest.mark.asyncio
+    async def test_vectors_added_later_by_the_old_model_are_repaired(self, cfg: MemclawConfig):
+        """A bot still running on the old settings saves a note and a photo."""
+        index, _ = await self._switched(cfg)
+        await index.sync()
+        old = MemoryIndex.serialize_embedding(np.ones(1536))
+        index.db.execute("UPDATE chunks SET embedding = ? WHERE content LIKE '%flowerpot%'", (old,))
+        index.db.execute("UPDATE media SET embedding = ?", (old,))
+        assert await HybridSearch(cfg, index).search("flowerpot")  # doesn't raise
+        assert await HybridSearch(cfg, index).search_media("lease") == []
+        await index.sync()
+        assert len(index.chunk_embeddings(3)) == index.get_stats()["chunks"]
+        assert len(await HybridSearch(cfg, index).search_media("lease")) == 1
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_one_bad_note_does_not_stop_the_others(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        (cfg.memory_dir / "a.md").write_text("too long")
+        embed = local.embed
+
+        async def _reject_long(texts):
+            if any("too long" in t for t in texts):
+                raise ValueError("maximum context length")
+            return await embed(texts)
+
+        local.embed = _reject_long
+        with pytest.raises(ValueError, match="maximum context length"):
+            await index.sync()
+        assert "passage: the spare key is under the flowerpot" in local.texts
+        assert "passage: the lease" in local.texts
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_an_outage_is_not_tried_for_every_note(self, cfg: MemclawConfig, idx: MemoryIndex):
+        for n in range(9):
+            (cfg.memory_dir / f"{n}.md").write_text(f"note {n}")
+        idx.get_embeddings = AsyncMock(side_effect=RuntimeError("OpenAI down"))
+        with pytest.raises(RuntimeError, match="OpenAI down"):
+            await idx.sync()
+        assert idx.get_embeddings.await_count == 3
 
     @pytest.mark.asyncio
     async def test_the_search_command_re_embeds_first(self, cfg: MemclawConfig):

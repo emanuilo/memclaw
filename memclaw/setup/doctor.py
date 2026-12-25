@@ -14,7 +14,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from ..config import MemclawConfig
-from ..local_models import DOWNLOAD_SIZE, EMBEDDING, WHISPER, LocalModels, ModelDownloadError
+from ..local_models import DOWNLOAD_SIZE, EMBEDDING, WHISPER, LocalModels, ModelDownloadError, is_supported
 from ..openai_client import ProbeOutcome, probe_openai, silent_wav
 
 _ENABLE_MODELS_HINT = (
@@ -26,6 +26,11 @@ _ENABLE_MODELS_HINT = (
 def ensure_local_models(config: MemclawConfig, console: Console) -> bool:
     """Download the local models unless they are there. Returns False, having
     told the user, if that failed; what was downloaded is kept."""
+    if not is_supported():
+        console.print(
+            "[red]Error:[/red] local models don't run on this system's Python version. "
+            "Install Memclaw with Python 3.13, or use OpenAI (SEARCH_VOICE_BACKEND=openai).")
+        return False
     models = LocalModels(config.models_dir)
     if models.is_downloaded():
         return True

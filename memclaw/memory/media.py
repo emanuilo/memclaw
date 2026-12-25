@@ -8,9 +8,10 @@ and hands its connection and embedding function to `MediaStore`, reached as
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from dataclasses import dataclass
-from typing import Awaitable, Callable, NamedTuple
+from typing import Awaitable, Callable, Coroutine, NamedTuple
 
 import numpy as np
 
@@ -21,6 +22,33 @@ class PdfMeta:
 
     filename: str
     content_hash: str
+
+
+class Failures:
+    """Runs the steps of a re-index so that one bad file (e.g. too long for
+    OpenAI) doesn't stop the rest, but an outage does."""
+
+    _OUTAGE = 3  # failures in a row
+
+    def __init__(self) -> None:
+        self._first: BaseException | None = None
+        self._in_a_row = 0
+
+    async def run(self, step: Coroutine[object, object, None]) -> None:
+        """Await *step*, keeping its error for `raise_first`, unless the last
+        ones failed as well."""
+        [error] = await asyncio.gather(step, return_exceptions=True)
+        if error is None:
+            self._in_a_row = 0
+            return
+        self._first = self._first or error
+        self._in_a_row += 1
+        if self._in_a_row >= self._OUTAGE:
+            self.raise_first()
+
+    def raise_first(self) -> None:
+        if self._first is not None:
+            raise self._first
 
 
 class StoredMedia(NamedTuple):
@@ -83,27 +111,31 @@ class MediaStore:
         )
         self.db.commit()
 
-    def drop_embeddings(self) -> None:
-        """Forget every embedding, as part of the caller's transaction."""
-        self.db.execute("UPDATE media SET embedding = NULL WHERE embedding IS NOT NULL")
+    def drop_embeddings(self, keep_size: int = 0) -> None:
+        """Forget every embedding (but those of *keep_size* bytes), as part of
+        the caller's transaction."""
+        self.db.execute("UPDATE media SET embedding = NULL WHERE length(embedding) != ?", (keep_size,))
 
     def lacks_embeddings(self) -> bool:
         return self.db.execute(
             "SELECT 1 FROM media WHERE embedding IS NULL LIMIT 1").fetchone() is not None
 
-    async def embed_missing(self) -> bool:
-        """Embed the files that have no embedding. Returns whether any did."""
+    async def embed_missing(self, failures: Failures) -> bool:
+        """Embed the files that have no embedding. Returns whether there were any."""
         rows = self.db.execute(
             "SELECT id, description FROM media WHERE embedding IS NULL").fetchall()
         for media_id, description in rows:
-            embedding = await self._embed(description)
-            # Unless it got a new description, and embedding, meanwhile.
-            self.db.execute(
-                "UPDATE media SET embedding = ? WHERE id = ? AND embedding IS NULL",
-                (_blob(embedding), media_id),
-            )
-            self.db.commit()
+            await failures.run(self._embed_one(media_id, description))
         return bool(rows)
+
+    async def _embed_one(self, media_id: int, description: str) -> None:
+        embedding = await self._embed(description)
+        # Unless it got a new description, and embedding, meanwhile.
+        self.db.execute(
+            "UPDATE media SET embedding = ? WHERE id = ? AND embedding IS NULL",
+            (_blob(embedding), media_id),
+        )
+        self.db.commit()
 
     def search(
         self, query_embedding: np.ndarray, limit: int = 5, platform: str | None = None,
@@ -112,8 +144,8 @@ class MediaStore:
         rows = self.db.execute(
             "SELECT id, platform, media_ref, description, caption, created_at, "
             "kind, filename, embedding FROM media "
-            "WHERE embedding IS NOT NULL AND (? IS NULL OR platform = ?)",
-            (platform, platform),
+            "WHERE length(embedding) = ? AND (? IS NULL OR platform = ?)",
+            (len(_blob(query_embedding)), platform, platform),
         ).fetchall()
         results = []
         for row in rows:

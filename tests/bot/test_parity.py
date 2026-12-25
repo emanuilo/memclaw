@@ -131,7 +131,7 @@ class FakeAgent:
         FakeAgent.instances.append(self)
 
     async def handle(self, message, *, image_b64=None, image_media_type="image/jpeg",
-                     chat_id=None, on_tool=None):
+                     chat_id=None, on_tool=None, search_text=None):
         self.calls.append({
             "prompt": message, "image_b64": image_b64,
             "image_media_type": image_media_type, "chat_id": chat_id,

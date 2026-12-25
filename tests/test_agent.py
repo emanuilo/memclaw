@@ -421,6 +421,33 @@ class TestSyncOptimization:
         agent.close()
 
     @pytest.mark.asyncio
+    async def test_start_does_not_wait_for_re_embedding(self, cfg: MemclawConfig, fake_backend: FakeBackend):
+        """After a switch of model it can take minutes; the bot answers meanwhile."""
+        agent = _make_agent(cfg, fake_backend)
+        agent.index.needs_embedding = lambda: True
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def _slow_sync():
+            started.set()
+            await finish.wait()
+
+        agent.index.sync = _slow_sync
+        await asyncio.wait_for(agent.start(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert not finish.is_set()
+        await agent.aclose()
+
+    @pytest.mark.asyncio
+    async def test_memories_are_searched_with_the_search_text(self, cfg: MemclawConfig, fake_backend: FakeBackend):
+        agent = _make_agent(cfg, fake_backend)
+        agent.search.search = AsyncMock(return_value=[])
+        await agent.handle("my words and a page", search_text="my words")
+        await agent.handle("only my words")
+        assert [c.args[0] for c in agent.search.search.await_args_list] == ["my words", "only my words"]
+        assert fake_backend.turn_calls[0]["user_message"] == "my words and a page"
+        agent.close()
+
+    @pytest.mark.asyncio
     async def test_start_without_backend_skips_lifecycle(self, cfg: MemclawConfig, fake_backend: FakeBackend):
         """start(include_backend=False) should sync without backend startup."""
         agent = _make_agent(cfg, fake_backend)
@@ -444,12 +471,12 @@ class TestSyncOptimization:
         agent.index.sync = AsyncMock(return_value=False)
 
         await agent.start_background_sync(interval=1)
-        assert hasattr(agent, "_sync_task")
-        assert isinstance(agent._sync_task, asyncio.Task)
+        assert agent._sync_tasks
+        assert isinstance(agent._sync_tasks[-1], asyncio.Task)
 
-        agent._sync_task.cancel()
+        agent._sync_tasks[-1].cancel()
         try:
-            await agent._sync_task
+            await agent._sync_tasks[-1]
         except asyncio.CancelledError:
             pass
         agent.close()

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,6 +100,16 @@ def _link_note(link: dict) -> str:
         f"\n[Link summary] {url}: {summary}"
         "\nThis summary has NOT been saved yet. Save it if the content is worth remembering."
     )
+
+
+# The header line and the text (always one line) that `_link_note` adds.
+_LINK_CONTENT = re.compile(r"\n?\[Link content\] [^\n]*\n[^\n]*")
+
+
+def _without_link_content(prompt: str) -> str:
+    """*prompt* without the text of web pages, which would drown the user's
+    own words in the search for relevant memories."""
+    return _LINK_CONTENT.sub("", prompt)
 
 
 class Inbound:
@@ -304,6 +315,7 @@ class Inbound:
             image_media_type=media_type,
             chat_id=chat_id,
             on_tool=on_tool,
+            search_text=_without_link_content(prompt),
         )
 
     async def new_conversation(self, chat_id: str) -> str:
