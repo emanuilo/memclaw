@@ -48,12 +48,11 @@ def _installed_hook_version(script_path: Path) -> int | None:
     return int(match.group(1))
 
 
-def _write_hook_policy(hooks_dir: Path, memory_dir: Path) -> None:
-    cfg = MemclawConfig(memory_dir=memory_dir)
+def _write_hook_policy(hooks_dir: Path, port: int) -> None:
     policy_path = hooks_dir / _HOOK_POLICY_JSON
     policy_path.write_text(
         json.dumps(
-            hook_policy_payload(mcp_http_port=cfg.cursor.mcp_http_port),
+            hook_policy_payload(mcp_http_port=port),
             indent=2,
         )
         + "\n",
@@ -101,8 +100,9 @@ def cursor_hooks_installed(memory_dir: Path) -> bool:
     return _installed_hook_version(script_path) == HOOKS_VERSION
 
 
-def ensure_cursor_hooks(memory_dir: Path) -> bool:
-    """Install or refresh Cursor hooks under *memory_dir*.
+def ensure_cursor_hooks(memory_dir: Path, *, port: int | None = None) -> bool:
+    """Install or refresh Cursor hooks under *memory_dir*, for Memclaw's MCP
+    server on *port* (default: the configured one).
 
     Returns True when hooks are ready to use after this call.
     """
@@ -114,7 +114,9 @@ def ensure_cursor_hooks(memory_dir: Path) -> bool:
     script_path = cursor_hook_script_path(memory_dir)
     shutil.copy2(packaged / _HOOK_SCRIPT, script_path)
     script_path.chmod(0o755)
-    _write_hook_policy(target_hooks, memory_dir)
+    if port is None:
+        port = MemclawConfig(memory_dir=memory_dir).cursor.mcp_http_port
+    _write_hook_policy(target_hooks, port)
     _write_hooks_json(memory_dir, script_path.resolve())
 
     return cursor_hooks_installed(memory_dir)

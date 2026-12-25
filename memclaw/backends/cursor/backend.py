@@ -1,7 +1,7 @@
 """Cursor Python SDK agent backend.
 
-One `cursor-sdk-bridge` process (a Node subprocess) serves the whole Memclaw
-process. Each chat keeps one open local agent on it, reused across turns: the
+One `cursor-sdk-bridge` process (a Node subprocess) serves all chats; each
+consolidation starts a short-lived one of its own. Each chat keeps one open local agent on it, reused across turns: the
 agent stores its own conversation on disk, so follow-up messages only carry
 the per-turn context and the new message, and a restarted process resumes the
 agent by id.
@@ -9,8 +9,7 @@ agent by id.
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
+import asyncio
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from loguru import logger
@@ -270,22 +269,26 @@ class CursorAgentBackend(ModelSelectionMixin):
         model = await self._model_selection()
         # Notes may hold text from anywhere, so the hooks must block Cursor's
         # own tools. In a folder of our own they are sure to be right, and the
-        # ones a running bot uses in the vault stay as they are.
-        with tempfile.TemporaryDirectory(prefix="memclaw-", ignore_cleanup_errors=True) as temporary:
-            folder = Path(temporary).resolve()
-            if not install_hooks(folder):
-                raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
-            bridge = CursorBridge(str(folder))
-            try:
-                client = await bridge.get()
-                options = agent_options(api_key=self._api_key, cwd=str(folder), model=model)
-                text = await prompt_once(prompt, options, client)
-            except CursorAgentError as exc:
-                logger.error("Cursor SDK one-shot failed: {msg}", msg=exc.message)
-                raise RuntimeError(f"Cursor SDK error: {exc.message}") from exc
-            finally:
-                if bridge.client is not None:
-                    await bridge.drop(bridge.client)
+        # ones a running bot uses in the vault stay as they are. In the vault,
+        # because Cursor takes rules from the folders above (others can write
+        # to /tmp) and keeps a store per folder, with what was sent.
+        folder = self.config.memory_dir / ".cursor-consolidation"
+        folder.mkdir(exist_ok=True)
+        if not install_hooks(folder, port=self.config.cursor.mcp_http_port):
+            raise RuntimeError("Cursor's tool-restriction hooks could not be installed")
+        bridge = CursorBridge(str(folder))
+        launching = asyncio.ensure_future(bridge.get())
+        try:
+            client = await asyncio.shield(launching)
+            options = agent_options(api_key=self._api_key, cwd=str(folder), model=model)
+            text = await prompt_once(prompt, options, client)
+        except CursorAgentError as exc:
+            logger.error("Cursor SDK one-shot failed: {msg}", msg=exc.message)
+            raise RuntimeError(f"Cursor SDK error: {exc.message}") from exc
+        finally:
+            await asyncio.wait({launching})  # if we were cancelled meanwhile
+            if bridge.client is not None:
+                await bridge.drop(bridge.client)
         if not text.strip():
             # Consolidation would write a placeholder reply over MEMORY.md.
             raise RuntimeError("Cursor SDK one-shot returned no text")

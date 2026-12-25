@@ -80,7 +80,7 @@ def agent_options(
 
 
 async def prompt_once(prompt: str, options: Any, client: Any) -> str:
-    """Run *prompt* on a throwaway agent on the shared bridge (created, run,
+    """Run *prompt* on a throwaway agent on *client*'s bridge (created, run,
     closed) and return its reply text."""
     from cursor_sdk import AsyncAgent  # optional dependency (cursor-sdk)
 

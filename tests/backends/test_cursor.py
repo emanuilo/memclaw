@@ -496,8 +496,27 @@ class TestCursorAgentBackendRuns:
 
         assert text == "Hello from Cursor"
         client.aclose.assert_awaited_once()
-        assert not folders[0].exists()
+        # In the vault, where no one else can add rules, and always the same.
+        assert folders == [tmp_path / "m" / ".cursor-consolidation"]
+        assert [p.name for p in folders[0].iterdir()] == [".cursor"]
         assert not (tmp_path / "m" / ".cursor").exists()
+
+    @pytest.mark.asyncio
+    async def test_run_one_shot_closes_a_bridge_that_was_still_starting(self, tmp_path):
+        backend = _backend(tmp_path)
+        client = _make_client()
+
+        async def _launch(_bridge):
+            await asyncio.sleep(0.05)
+            return client
+
+        with patch.object(CursorBridge, "launch", _launch):
+            call = asyncio.create_task(backend.run_one_shot(system_prompt="S", user_message="U"))
+            await asyncio.sleep(0.01)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+        client.aclose.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_run_one_shot_empty_result_raises(self, tmp_path):
