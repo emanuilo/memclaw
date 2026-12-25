@@ -44,6 +44,13 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "neonize>=0.3.16",
     "pypdf[crypto]>=7.2.0",
+    # Local memory search and voice transcription (local_models.py).
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+    "huggingface-hub>=0.25",
+    "faster-whisper>=1.2,<2",
+    # Used by faster-whisper, whose 1.2.1 can't decode audio with av 19.
+    "av>=12,<19",
 ]
 
 [project.scripts]
@@ -132,7 +139,7 @@ fan_out = 8
 "memclaw/bot/links.py:LinkProcessor.fetch_content" = "Any fetch failure means 'no content'; the link is still saved."
 "memclaw/backends/claude/configure.py:ask_model_and_effort" = "If the model list can't be loaded, keep the current model and tell the user why."
 "memclaw/bot/terminal.py:chat" = "The terminal chat loop shows the error to the user and keeps going."
-"memclaw/setup/doctor.py:check_openai" = "Health check: the failure is shown to the user as the result."
+"memclaw/setup/doctor.py:check_after_setup" = "Health check: the failure is shown to the user as the result."
 "memclaw/openai_client.py:_probe_embedding" = "Health probe: the failure is the result, reported to the user."
 "memclaw/openai_client.py:_probe_chat" = "Health probe: the failure is the result, reported to the user."
 "memclaw/openai_client.py:_probe_whisper" = "Health probe: the failure is the result, reported to the user."
@@ -143,13 +150,14 @@ fan_out = 8
 #   there (the demo-video generator) isn't checked.
 # - aiohttp is never imported by memclaw, but slack_bolt.async_app (Slack) needs
 #   it at runtime and slack-bolt doesn't declare it.
-deptry = ["--optional-dependencies-dev-groups", "dev", "--extend-exclude", "docs", "--per-rule-ignores", "DEP002=aiohttp"]
+# - av is declared only to cap its version for faster-whisper.
+deptry = ["--optional-dependencies-dev-groups", "dev", "--extend-exclude", "docs", "--per-rule-ignores", "DEP002=aiohttp|av"]
 # - functions registered by decorator are called by their framework, not by name.
 vulture = ["--ignore-decorators", "@cli.command,@*.event,@server.list_tools,@server.call_tool"]
 
 [[tool.mypy.overrides]]
-# neonize (WhatsApp) ships no type hints or stubs.
-module = ["neonize.*"]
+# neonize (WhatsApp) and the local models' libraries ship no type hints or stubs.
+module = ["neonize.*", "onnxruntime.*", "faster_whisper.*"]
 ignore_missing_imports = true
 
 [tool.vulture]
@@ -169,7 +177,7 @@ ignore_names = [
 "AI backends" = { terms = ["AgentBackend", "build_backend", "agent_backend", "AGENT_BACKEND"], home = "memclaw/backends/base.py" }
 "model / effort selection" = { terms = ["set_model", "set_effort", "list_models", "effort_levels"], home = "memclaw/backends/model_selection.py" }
 "chat platforms" = { terms = ["telegram", "slack", "whatsapp"], home = "memclaw/bot/__init__.py" }
-"voice transcription" = { terms = ["whisper", "transcri"], home = "memclaw/bot/inbound.py" }
+"voice transcription" = { terms = ["whisper", "transcri"], home = "memclaw/search_voice.py" }
 "PDF attachments" = { terms = ["extract_pdf_text", "pdf_prompt", "accept_pdf"], home = "memclaw/bot/pdf.py" }
 "photos and PDFs kept from chat" = { terms = ["image_save", "media_search", "MediaStore"], home = "memclaw/memory/media.py" }
 "agent tools" = { terms = ["TOOL_DEFINITIONS", "ToolExecutor"], home = "memclaw/tools/catalog.py" }
@@ -217,9 +225,12 @@ layers = [
     "memory",
     # Independent building blocks (`|`: they don't import each other).
     "reminders | sessions | terminal_input | instructions",
-    # The OpenAI adapter (embeddings, transcription, chat), used by the
+    # Chooses what runs memory search and voice transcription; used by the
     # memory index and bot.
-    "openai_client",
+    "search_voice",
+    # The two choices: the OpenAI adapter (embeddings, transcription, chat)
+    # and the models that run on this computer.
+    "openai_client | local_models",
     # Settings read from the environment. On startup it creates AGENTS.md,
     # or upgrades an old one, through agent_file.
     "config",
@@ -335,7 +346,7 @@ allowed_importers = ["memclaw.tools"]
 
 [[tool.importlinter.contracts]]
 id = "setup-via-package"
-name = "Only memclaw.setup imports its own modules: everyone else uses what memclaw.setup exports (run_setup, needs_setup, print_logo, run_doctor)"
+name = "Only memclaw.setup imports its own modules: everyone else uses what memclaw.setup exports (run_setup, needs_setup, print_logo, run_doctor, ensure_local_models)"
 type = "protected"
 protected_modules = ["memclaw.setup.doctor", "memclaw.setup.wizard"]
 allowed_importers = ["memclaw.setup"]

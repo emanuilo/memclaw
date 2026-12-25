@@ -71,6 +71,13 @@ def _port(raw: str) -> int:
     return port
 
 
+def _search_voice(raw: str) -> str:
+    value = raw.strip().lower()
+    if value not in ("openai", "local"):
+        raise ValueError(f"must be openai or local, got {raw.strip()!r}")
+    return value
+
+
 def _split(raw: str) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
@@ -98,7 +105,8 @@ class Settings:
 
 @dataclass
 class OpenAISettings(Settings):
-    # Embeddings, link summaries, image descriptions and voice transcription.
+    # Embeddings, voice transcription and link summaries; not used (or asked
+    # for) when SEARCH_VOICE_BACKEND is "local".
     api_key: str = setting(
         "OPENAI_API_KEY", secret=True, required=True,
         prompt="OpenAI API key (for embeddings + voice transcription)",
@@ -194,6 +202,9 @@ class MemclawConfig(Settings):
     # Which front-end the bare `memclaw` launches: "terminal" (also when
     # empty), "telegram", "slack" or "whatsapp".
     platform: str = setting("MEMCLAW_PLATFORM")
+    # What runs memory search and voice transcription: "openai", or "local"
+    # for models on this computer (memclaw.local_models). The wizard asks.
+    search_voice_backend: str = setting("SEARCH_VOICE_BACKEND", "openai", parse=_search_voice)
 
     openai: OpenAISettings = field(default_factory=OpenAISettings)
     memory: MemorySettings = field(default_factory=MemorySettings)
@@ -216,7 +227,17 @@ class MemclawConfig(Settings):
         if not self.memory_file.exists():
             self.memory_file.write_text("# Personal Memory\n")
 
+    @property
+    def uses_local_models(self) -> bool:
+        return self.search_voice_backend == "local"
+
     # Paths derived from memory_dir.
+
+    @property
+    def models_dir(self) -> Path:
+        """Where local models are downloaded to. Hidden, so it is neither
+        indexed nor open to the agent's file tools."""
+        return self.memory_dir / ".models"
 
     @property
     def db_path(self) -> Path:

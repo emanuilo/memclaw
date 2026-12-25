@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
@@ -11,6 +12,7 @@ from click.testing import CliRunner
 from memclaw import backends
 from memclaw.bot import Platform
 from memclaw.cli import cli
+from memclaw.local_models import LocalModels, ModelDownloadError
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +116,21 @@ def test_commands_that_embed_need_the_openai_key(tmp_path: Path, monkeypatch, ar
     assert "Error: OPENAI_API_KEY is not set." in output
     assert "Run memclaw configure to set it." in output
     assert not list((tmp_path / "m" / "memory").glob("*.md"))
+
+
+def test_with_local_models_no_key_is_needed_but_the_models_are(tmp_path: Path, monkeypatch):
+    """Docker has no wizard, so the commands download missing models."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("SEARCH_VOICE_BACKEND", "local")
+    download = MagicMock(side_effect=ModelDownloadError("offline"))
+    monkeypatch.setattr(LocalModels, "download", download)
+    assert "the download failed: offline" in _run(tmp_path, "save", "a note", exit_code=1)
+    assert not list((tmp_path / "m" / "memory").glob("*.md"))
+
+    download.side_effect = None
+    monkeypatch.setattr(LocalModels, "_embed", lambda self, texts: [[1.0, 0.5] for _ in texts])
+    _run(tmp_path, "save", "the spare key is under the flowerpot")
+    assert "flowerpot" in _run(tmp_path, "search", "spare key")
 
 
 # ── consolidate ─────────────────────────────────────────────────────

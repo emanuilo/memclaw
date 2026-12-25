@@ -40,8 +40,7 @@ VOICE_PROMPT = (
 )
 TRANSCRIPTION_FAILED = (
     "I couldn't transcribe that voice message. "
-    "If you set up Memclaw recently, run `memclaw doctor` to check "
-    "your OpenAI key has access to the whisper-1 model."
+    "Run `memclaw doctor` to check that voice transcription works."
 )
 PHOTO = b"\x89PNG fake image bytes"
 AUDIO = b"OggS fake audio bytes"

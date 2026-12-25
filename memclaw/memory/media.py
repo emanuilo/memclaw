@@ -83,6 +83,28 @@ class MediaStore:
         )
         self.db.commit()
 
+    def drop_embeddings(self) -> None:
+        """Forget every embedding, as part of the caller's transaction."""
+        self.db.execute("UPDATE media SET embedding = NULL WHERE embedding IS NOT NULL")
+
+    def lacks_embeddings(self) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM media WHERE embedding IS NULL LIMIT 1").fetchone() is not None
+
+    async def embed_missing(self) -> bool:
+        """Embed the files that have no embedding. Returns whether any did."""
+        rows = self.db.execute(
+            "SELECT id, description FROM media WHERE embedding IS NULL").fetchall()
+        for media_id, description in rows:
+            embedding = await self._embed(description)
+            # Unless it got a new description, and embedding, meanwhile.
+            self.db.execute(
+                "UPDATE media SET embedding = ? WHERE id = ? AND embedding IS NULL",
+                (_blob(embedding), media_id),
+            )
+            self.db.commit()
+        return bool(rows)
+
     def search(
         self, query_embedding: np.ndarray, limit: int = 5, platform: str | None = None,
     ) -> list[dict]:

@@ -43,7 +43,11 @@ class MemoryVault:
         return file_path
 
     async def search(self, query: str, *, limit: int) -> list[SearchResult]:
-        """The notes' chunks that best match *query* (see HybridSearch)."""
+        """The notes' chunks that best match *query* (see HybridSearch).
+        Right after a switch between OpenAI and local models, they are
+        embedded again first."""
+        if self.index.needs_embedding():
+            await self.sync_or_warn()
         return await HybridSearch(self.config, self.index).search(query, limit=limit)
 
     async def reindex(self) -> tuple[bool, dict[str, int]]:
@@ -58,7 +62,7 @@ class MemoryVault:
         try:
             await self.index.sync()
         except Exception as exc:
-            logger.warning("Index sync at startup failed: {exc}", exc=exc)
+            logger.warning("Index sync failed: {exc}", exc=exc)
 
     async def consolidate(self, backend: OneShotBackend, *, since: date | None = None) -> bool:
         """Distill the daily notes into MEMORY.md now, with *backend*'s LLM.

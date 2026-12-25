@@ -2,7 +2,8 @@
 
 Memclaw runs as a single long-lived bot process. Every supported front-end
 (Telegram, Slack, WhatsApp) is outbound - the container needs no published
-ports, just OpenAI + agent-backend credentials and bot tokens.
+ports, just agent-backend credentials, bot tokens and an OpenAI key (or
+[local models](#search-and-voice-without-openai)).
 
 ## What's in the image
 
@@ -36,6 +37,19 @@ TZ=Europe/Belgrade
 
 Slack and WhatsApp work the same way - set `MEMCLAW_PLATFORM` and fill in
 that platform's tokens. See [Configuration](configuration.md) for the full list of env vars.
+
+### Search and voice without OpenAI
+
+To run memory search and voice transcription in the container instead, replace
+`OPENAI_API_KEY` with:
+
+```dotenv
+SEARCH_VOICE_BACKEND=local
+```
+
+The first start downloads the models (about 1.3 GB) into `./data/.models`, so
+rebuilds don't download them again. Give the container at least 3 GB of
+memory: transcribing a voice message takes about 1.7 GB.
 
 > The container's entrypoint creates an empty `~/.memclaw/.env` on first
 > boot to skip Memclaw's interactive setup wizard. Credentials are taken
@@ -80,6 +94,7 @@ rebuilds and can be backed up / inspected directly. It holds:
 
 - `MEMORY.md`, `AGENTS.md`, and `memory/YYYY-MM-DD.md` daily notes
 - `memclaw.db` - the SQLite index (embeddings + FTS5)
+- `.models/` - the local search and voice models, if used
 - `whatsapp/session.db` - the paired WhatsApp session
 - `slack/`, `bot.log`, `whatsapp.log`, `slack.log`
 
@@ -103,7 +118,7 @@ docker compose exec memclaw memclaw status
 # Search memories without touching the agent
 docker compose exec memclaw memclaw search "berlin"
 
-# Check OpenAI model access
+# Check that search and voice work
 docker compose exec memclaw memclaw doctor
 
 # Rebuild the search index
@@ -118,7 +133,7 @@ docker compose up -d --build
 
 - The container has no exposed ports - run it behind your VPS firewall
   as-is. No reverse proxy needed.
-- Memory footprint is modest (a few hundred MB), but the SQLite index
+- Memory footprint is modest (a few hundred MB, more with local models), but the SQLite index
   grows with your memory vault, so back the volume up periodically.
 - The Claude backend (`AGENT_BACKEND=claude`, the default) keeps one
   Claude Code CLI process running per active chat (closed on `/new`
