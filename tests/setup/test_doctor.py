@@ -16,7 +16,7 @@ from memclaw.setup import doctor
 def _outcomes(chat_ok: bool) -> list[ProbeOutcome]:
     return [
         ProbeOutcome("Embeddings (search)", "text-embedding-3-small", True),
-        ProbeOutcome("Chat (link summaries)", "gpt-5-mini", chat_ok, None if chat_ok else "no [access]"),
+        ProbeOutcome("Chat (link summaries)", "gpt-6.1-terra", chat_ok, None if chat_ok else "no [access]"),
         ProbeOutcome("Audio (voice messages)", "whisper-1", True),
     ]
 
@@ -57,7 +57,7 @@ class TestOpenAI:
         with _probe(_outcomes(chat_ok=False)):
             assert doctor.run_doctor(openai, console) is False
         text = console.export_text()
-        assert "✗ Chat (link summaries)  (gpt-5-mini)" in text
+        assert "✗ Chat (link summaries)  (gpt-6.1-terra)" in text
         assert "no [access]" in text
         assert "platform.openai.com/settings/organization/limits" in text
 

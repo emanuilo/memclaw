@@ -4,7 +4,7 @@ Unless memory search and voice run on this computer (memclaw.local_models),
 Memclaw uses three OpenAI capabilities:
 
   - embeddings (text-embedding-3-small) — search/storage
-  - chat (gpt-5-mini)                   — link summarization
+  - chat (gpt-6.1-terra)                   — link summarization
   - audio.transcriptions (whisper-1)    — voice messages
 
 Everything else calls `OpenAIClient`. A brand-new project on the OpenAI
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from openai import AsyncOpenAI
 
-CHAT_MODEL = "gpt-5-mini"
+CHAT_MODEL = "gpt-6.1-terra"
 EMBEDDING_MODEL = "text-embedding-3-small"
 WHISPER_MODEL = "whisper-1"
 

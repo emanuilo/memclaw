@@ -60,7 +60,7 @@ async def test_calls(sdk):
     assert sdk.made[0].calls == [
         ("embed", {"model": "m", "input": ["a", "b"]}),
         ("transcribe", {"model": "whisper-1", "file": ("voice.ogg", b"ogg", "audio/ogg")}),
-        ("chat", {"model": "gpt-5-mini", "messages": [{"role": "user", "content": "hi"}],
+        ("chat", {"model": "gpt-6.1-terra", "messages": [{"role": "user", "content": "hi"}],
                   "reasoning_effort": "low", "max_completion_tokens": 300}),
     ]
 

@@ -127,4 +127,4 @@ memclaw status        # vault overview
 memclaw doctor        # check that search and voice transcription work
 ```
 
-If voice messages aren't transcribed or links arrive without a summary, run `memclaw doctor`. It probes `text-embedding-3-small` (search), `gpt-5-mini` (link summaries) and `whisper-1` (voice) and tells you which ones your OpenAI project can use. With local models it runs both of them instead. The same check runs at the end of the setup wizard.
+If voice messages aren't transcribed or links arrive without a summary, run `memclaw doctor`. It probes `text-embedding-3-small` (search), `gpt-6.1-terra` (link summaries) and `whisper-1` (voice) and tells you which ones your OpenAI project can use. With local models it runs both of them instead. The same check runs at the end of the setup wizard.

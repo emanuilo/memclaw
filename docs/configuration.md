@@ -45,7 +45,7 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 
 Search (embeddings) and voice transcription run in one of two places. The wizard asks; `memclaw configure` switches later.
 
-- **OpenAI** (default) — `text-embedding-3-small` and `whisper-1`, with your `OPENAI_API_KEY`. `gpt-5-mini` also summarizes the links you send.
+- **OpenAI** (default) — `text-embedding-3-small` and `whisper-1`, with your `OPENAI_API_KEY`. `gpt-6.1-terra` also summarizes the links you send.
 - **On this computer** (`SEARCH_VOICE_BACKEND=local`) — no OpenAI key. Two multilingual models are downloaded once from Hugging Face (about 1.3 GB) to `~/.memclaw/.models/` and run on the CPU: `multilingual-e5-small` for search and a compressed Whisper large-v3-turbo for voice. No other software is needed, but there are no builds of the libraries for Python 3.15, or for Python 3.14 on Intel Macs: setup only offers OpenAI there. Links aren't summarized first: the agent gets the page's text and writes the summary itself.
 
 A short voice message takes about 7 seconds on an Apple M1 (about 25 in Docker on the same machine), and about 1.7 GB of memory while it is transcribed. Your messages still go to the agent backend (Claude or Cursor) either way.

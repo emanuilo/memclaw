@@ -606,7 +606,7 @@ async def test_text_with_a_link(chat):
     await chat.text(LINK_TEXT)
     assert [c["prompt"] for c in chat.agent.calls] == [f"{LINK_TEXT}\n{NOTE}"]
     assert chat.env.openai.chats == [{
-        "model": "gpt-5-mini", "messages": SUMMARIZE_MESSAGES,
+        "model": "gpt-6.1-terra", "messages": SUMMARIZE_MESSAGES,
         "reasoning_effort": "low", "max_completion_tokens": 300,
     }]
     assert chat.replies == ["Got it."]
