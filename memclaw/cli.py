@@ -105,7 +105,9 @@ def search(ctx, query_text, limit):
 def consolidate(ctx, since_date, using):
     """Consolidate daily memory files into MEMORY.md."""
     config: MemclawConfig = ctx.obj["config"]
-    if using:
+    if using or (not config.agent_backend and backends.configuration_problem(config)):
+        # On the login of the user's claude or codex, so not on anything a
+        # project set in this shell.
         use_own_environment()
         config = MemclawConfig(memory_dir=config.memory_dir)
     backend = backends.consolidation_backend(config, using)

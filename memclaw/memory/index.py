@@ -12,7 +12,7 @@ from .chunking import Chunk, chunk_text
 from .lock import file_lock
 from .media import MediaStore
 from ..config import INTERNAL_DIRS, MemclawConfig
-from ..openai_client import EMBEDDING_BATCH, OpenAIClient, TextRefusedError
+from ..openai_client import OpenAIClient, TextRefusedError, embed_in_parts
 
 
 def _create_schema(db: sqlite3.Connection) -> None:
@@ -205,6 +205,8 @@ class MemoryIndex:
         return bool(self.config.openai.api_key)
 
     async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
+        """Raises TextRefusedError if OpenAI refuses any of the *texts*, once
+        the others are in the cache."""
         if not texts:
             return []
 
@@ -215,18 +217,19 @@ class MemoryIndex:
 
         # Fetch embeddings for uncached texts only
         if uncached_indices:
-            # In parts: a long note may be over the limit of one request, and
-            # a call that is stopped keeps the parts it has.
-            for start in range(0, len(uncached_indices), EMBEDDING_BATCH):
-                batch = uncached_indices[start:start + EMBEDDING_BATCH]
-                vectors = await self.openai.embed([texts[i] for i in batch], model=model)
-                for idx, vector in zip(batch, vectors):
+            refusals: list[TextRefusedError] = []
+            uncached_texts = [texts[i] for i in uncached_indices]
+            async for part in embed_in_parts(self.openai, uncached_texts, refusals, model=model):
+                for position, vector in part:
+                    idx = uncached_indices[position]
                     found[idx] = np.array(vector, dtype=np.float32)
                     self.db.execute(
                         "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES (?, ?, ?)",
                         (hashes[idx], self.serialize_embedding(found[idx]), model),
                     )
                 self.db.commit()
+            if refusals:
+                raise refusals[0]
 
         return [found[i] for i in range(len(texts))]
 

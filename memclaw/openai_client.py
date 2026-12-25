@@ -15,6 +15,7 @@ work.
 from __future__ import annotations
 
 import struct
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 from openai import AsyncOpenAI, BadRequestError
@@ -68,6 +69,31 @@ class OpenAIClient:
 
     async def close(self) -> None:
         await self._sdk.close()
+
+
+async def embed_in_parts(
+    client: OpenAIClient, texts: list[str], refusals: list[TextRefusedError], *, model: str,
+) -> AsyncIterator[list[tuple[int, list[float]]]]:
+    """Embed any number of texts: after each request, the vectors it gave with
+    their text's position. In parts, as a long note may be over the limit of
+    one request, and a caller that is stopped has the parts so far. Refused
+    texts are left out, with the reason added to *refusals*."""
+    parts = [
+        range(start, min(start + EMBEDDING_BATCH, len(texts)))
+        for start in range(0, len(texts), EMBEDDING_BATCH)
+    ]
+    while parts:
+        part = parts.pop(0)
+        try:
+            vectors = await client.embed([texts[i] for i in part], model=model)
+        except TextRefusedError as exc:
+            if len(part) == 1:
+                refusals.append(exc)
+            else:  # find the texts at fault
+                half = len(part) // 2
+                parts[:0] = [part[:half], part[half:]]
+            continue
+        yield list(zip(part, vectors))
 
 
 # ── The `memclaw doctor` probe ───────────────────────────────────────

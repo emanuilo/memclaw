@@ -228,6 +228,19 @@ class TestIndexScope:
         assert {Path(p).name for p in idx.skipped} == {"a.md", "b.md"}
 
     @pytest.mark.asyncio
+    async def test_a_refused_text_costs_only_itself(self, idx: MemoryIndex):
+        embed = idx.openai.embed
+
+        async def _embed(texts, *, model):
+            if "part 7" in texts:
+                raise TextRefusedError("too long")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(50)]
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(TextRefusedError):
+            await idx.get_embeddings(texts)
+        assert set(range(50)) - set(idx._cached_embeddings(texts)) == {7}
+
+    @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
         embed, calls = idx.openai.embed, []
 

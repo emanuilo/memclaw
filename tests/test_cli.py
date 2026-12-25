@@ -2,8 +2,10 @@
 it, and stops with a clear message when a setting it needs is missing."""
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from click.testing import CliRunner
@@ -14,11 +16,15 @@ from memclaw.cli import cli
 
 
 @pytest.fixture(autouse=True)
-def _isolate_env(monkeypatch, isolate_claude_env):
+def _isolate_env(monkeypatch, isolate_claude_env, tmp_path):
     """Keep the developer's own settings out of the commands."""
+    monkeypatch.setattr("memclaw.config._PROGRAM_FOLDERS", ())
+    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "missing.env")
     for name in ("AGENT_BACKEND", "CURSOR_MODEL", "CURSOR_API_KEY", "MEMCLAW_PLATFORM"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    with patch.dict(os.environ):  # `consolidate` replaces it
+        yield
 
 
 def _run(tmp_path: Path, *args: str, exit_code: int = 0) -> str:
@@ -144,6 +150,21 @@ def test_consolidate_runs_with_the_chosen_backend(tmp_path: Path, fake_backend):
 
     assert "Consolidation complete." in output
     assert "- Consolidated" in (memory / "MEMORY.md").read_text()
+
+
+def test_consolidate_with_an_installed_claude_ignores_a_projects_settings(tmp_path: Path, monkeypatch):
+    (tmp_path / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://an-employers-proxy")
+    seen: list[str | None] = []
+    monkeypatch.setattr(
+        backends.ClaudeAgentBackend, "__init__",
+        lambda self, config: seen.append(os.environ.get("ANTHROPIC_BASE_URL")),
+    )
+    monkeypatch.setattr(backends.ClaudeAgentBackend, "on_agent_shutdown", AsyncMock())
+    _run(tmp_path, "consolidate")
+    assert seen == [None]
 
 
 def test_consolidate_closes_the_backend(tmp_path: Path, fake_backend, monkeypatch):
