@@ -71,9 +71,9 @@ DOWNLOAD_SIZE = "1.4 GB"
 _MAX_TOKENS = 2048  # read at once; bge-m3 can take more, for more memory
 _OVERLAP = 50  # tokens a longer text's windows share
 # Windows embedded at once, and their tokens (padding included): memory use
-# grows with both. 4,096 tokens peak at about 1.6 GB.
+# grows with both. 2,048 tokens peak at about 1.7 GB.
 _BATCH = 8
-_BATCH_TOKENS = 4096
+_BATCH_TOKENS = 2048
 _PAD = 1  # bge-m3's padding token
 
 
@@ -181,11 +181,17 @@ def _batches(windows: list[list[int]]) -> Iterator[list[list[int]]]:
 def _run(session: InferenceSession, windows: list[list[int]]) -> np.ndarray:
     """The model's vector for each window (a list of token ids): what it makes
     of the first token, which bge-m3 is trained to use for the whole text."""
+    from onnxruntime import RunOptions
+
+    # Give memory back after each call: otherwise the peak is kept for as long
+    # as the bot runs, next to what a voice message needs.
+    options = RunOptions()
+    options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
     ids = np.full((len(windows), max(map(len, windows))), _PAD, dtype=np.int64)
     for row, window in zip(ids, windows):
         row[:len(window)] = window
     mask = (ids != _PAD).astype(np.int64)
-    [tokens, *_] = session.run(None, {"input_ids": ids, "attention_mask": mask})
+    [tokens, *_] = session.run(None, {"input_ids": ids, "attention_mask": mask}, options)
     return _unit(np.asarray(tokens)[:, 0])
 
 

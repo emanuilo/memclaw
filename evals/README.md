@@ -19,22 +19,28 @@ bootstrap over the notes, for that number).
 | | e5-small | OpenAI | bge-m3 |
 |---|---|---|---|
 | public: English | 94 / 98 | 95 / 98 | 95 / 99+ |
-| public: Serbian | 79- / 90- | 85 / 95 | 90+ / 98+ |
+| public: Serbian | 79- / 90- | 85 / 95 | 89+ / 97+ |
 | public: Serbian, Cyrillic | 86+ / 94+ | 76 / 89 | 90+ / 97+ |
-| public: Serbian question, English notes | 59- / 78- | 74 / 89 | 84+ / 96+ |
-| public: English question, Serbian notes | 77- / 91- | 86 / 97 | 84- / 96 |
-| public, long notes: English | 68- / 87- | 72 / 91 | 75+ / 89 |
-| public, long notes: Serbian | 37- / 56- | 45 / 69 | 67+ / 83+ |
-| memories: English | 57- / 88- | 82 / 100 | 72 / 98 |
+| public: Serbian question, English notes | 59- / 78- | 74 / 89 | 85+ / 96+ |
+| public: English question, Serbian notes | 77- / 91- | 86 / 97 | 85 / 96 |
+| public, long notes: English | 76+ / 89 | 72 / 91 | 74 / 88 |
+| public, long notes: Serbian | 53+ / 75+ | 45 / 69 | 67+ / 83+ |
+| memories: English | 57- / 88- | 82 / 100 | 65- / 98 |
 | memories: Serbian | 40- / 90 | 72 / 90 | 85 / 100+ |
 | memories: Serbian question, English notes | 42- / 75- | 80 / 92 | 82 / 98 |
 | memories: English question, Serbian notes | 57- / 85- | 85 / 100 | 78 / 98 |
 | Download | 487 MB | none | 587 MB |
-| Time to embed a question | 8 ms | 170 ms | 18 ms |
+| Time to embed a question | 7 ms | 170 ms | 18 ms |
 
 bge-m3 is the int8 file of `Xenova/bge-m3` (MIT), as Memclaw runs it
 (`memclaw/local_models.py`); OpenAI is `text-embedding-3-small`; e5-small is
-`multilingual-e5-small`, the local model before this eval.
+`multilingual-e5-small`, the local model before this eval, here reading the first
+512 tokens of a text. (Memclaw averaged the parts of a longer one, which was worse:
+37 / 56 on the long Serbian notes.)
+
+The int8 model's vectors depend a little on which texts are embedded together, so
+bge-m3's numbers move between runs: by 1 point on the public searches, and on the
+40 memories by up to 7 (English: 72 and 65).
 
 Other local models (`candidates.py`), on six of the searches. They read a text only up
 to their limit, which matters for minilm: 128 tokens, so it misses the end of long passages.

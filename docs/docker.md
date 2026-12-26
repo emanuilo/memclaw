@@ -48,9 +48,9 @@ SEARCH_VOICE_BACKEND=local
 ```
 
 The first start downloads the models (about 1.4 GB) into `./data/.models`, so
-rebuilds don't download them again. Give the container at least 3 GB of
-memory: transcribing a voice message takes about 1.7 GB. It is also slower than
-outside Docker: about 25 seconds for a short message on an Apple M1.
+rebuilds don't download them again. Give the container at least 4 GB of
+memory: search and a voice message at the same time take up to 2.9 GB, and the
+agent runs next to them. Transcribing is also slower than outside Docker: about 25 seconds for a short message on an Apple M1.
 
 > The container's entrypoint creates an empty `~/.memclaw/.env` on first
 > boot to skip Memclaw's interactive setup wizard. Credentials are taken

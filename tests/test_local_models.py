@@ -58,7 +58,7 @@ def test_batches_stay_small_enough_for_memory():
     windows = [[0] * n for n in (*[20] * 9, 2048, 2048, 2048, 5)]
     batches = list(_batches(windows))
     assert [w for batch in batches for w in batch] == windows
-    assert [len(batch) for batch in batches] == [8, 2, 2, 1]
+    assert [len(batch) for batch in batches] == [8, 1, 1, 1, 1, 1]
 
 
 class _FakeTokenizer:
@@ -74,7 +74,7 @@ class _FakeTokenizer:
 class _FakeSession:
     """Every token's vector is (token id, 1)."""
 
-    def run(self, _, inputs):
+    def run(self, _outputs, inputs, _options):
         ids = inputs["input_ids"].astype(np.float32)
         return [np.stack([ids, np.ones_like(ids)], axis=2)]
 
