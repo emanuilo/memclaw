@@ -1,7 +1,10 @@
 """Tests for MemoryIndex — particularly the embedding cache (spec #6)."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import multiprocessing
+import os
 import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -11,6 +14,7 @@ import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import MemoryIndex, PdfMeta
+from memclaw.openai_client import EmbeddingUnavailableError, TextRefusedError
 
 
 @pytest.fixture
@@ -174,7 +178,7 @@ class TestIndexScope:
         assert idx.get_stats()["chunks"] == 0
 
     @pytest.mark.asyncio
-    async def test_failed_embedding_keeps_previous_chunks(self, cfg: MemclawConfig, idx: MemoryIndex):
+    async def test_failed_embedding_still_stores_the_new_text(self, cfg: MemclawConfig, idx: MemoryIndex):
         path = cfg.memory_dir / "todos.md"
         path.write_text("- buy milk")
         await idx.index_file(path)
@@ -183,7 +187,153 @@ class TestIndexScope:
         with pytest.raises(RuntimeError):
             await idx.index_file(path)
         contents = [r[0] for r in idx.db.execute("SELECT content FROM chunks")]
-        assert contents == ["- buy milk"]
+        assert contents == ["- buy bread"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_sync_makes_every_file_findable_and_the_next_embeds_them(
+        self, cfg: MemclawConfig, idx: MemoryIndex,
+    ):
+        for name in ("a", "b", "c"):
+            (cfg.memory_dir / f"{name}.md").write_text(f"- note {name}")
+        with patch.object(idx, "get_embeddings", AsyncMock(side_effect=RuntimeError("OpenAI down"))):
+            with pytest.raises(RuntimeError):
+                await idx.sync()
+        contents = {r[0] for r in idx.db.execute("SELECT content FROM chunks")}
+        assert {"- note a", "- note b", "- note c"} <= contents
+
+        assert await idx.sync()
+        missing = idx.db.execute("SELECT COUNT(*) FROM chunks WHERE embedding IS NULL").fetchone()[0]
+        assert missing == 0
+
+    @pytest.mark.asyncio
+    async def test_a_note_that_cant_be_indexed_doesnt_keep_the_others_out(
+        self, cfg: MemclawConfig, idx: MemoryIndex,
+    ):
+        (cfg.memory_dir / "a.md").write_bytes("caf\u00e9".encode("latin-1"))
+        (cfg.memory_dir / "b.md").write_text("- refused")
+        (cfg.memory_dir / "c.md").write_text("- a good note")
+        embed, asked = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            asked.extend(texts)
+            if "- refused" in texts:
+                raise TextRefusedError("too long")
+            return await embed(texts, model=model)
+        with patch.object(idx.openai, "embed", _embed):
+            assert await idx.sync()
+            embedded = dict(idx.db.execute("SELECT content, embedding IS NOT NULL FROM chunks"))
+            assert embedded["- refused"] == 0 and embedded["- a good note"] == 1
+
+            assert not await idx.sync()
+        assert asked.count("- refused") == 1
+        assert {Path(p).name for p in idx.skipped} == {"a.md", "b.md"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [{7}, {0, 1}, {31, 32, 49}])
+    async def test_a_refused_text_costs_only_itself(self, idx: MemoryIndex, bad: set[int]):
+        embed = idx.openai.embed
+
+        async def _embed(texts, *, model):
+            if any(f"part {i}" in texts for i in bad):
+                raise TextRefusedError("too long")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(50)]
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(TextRefusedError):
+            await idx.get_embeddings(texts)
+        assert set(range(50)) - set(idx._cached_embeddings(texts)) == bad
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("accepted", [0, 1])
+    async def test_when_openai_refuses_everything_it_stops_at_once(self, idx: MemoryIndex, accepted: int):
+        """E.g. a billing limit, reached before or while a long note is embedded."""
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(texts)
+            if len(calls) > accepted:
+                raise TextRefusedError("billing limit")
+            return await embed(texts, model=model)
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(EmbeddingUnavailableError):
+            await idx.get_embeddings([f"part {i}" for i in range(320)])
+        assert len(calls) == accepted + 2
+
+    @pytest.mark.asyncio
+    async def test_a_stopped_search_for_refused_texts_goes_on_from_there(self, idx: MemoryIndex):
+        embed, asked = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            asked.append(texts)
+            if len(asked) == 20:
+                raise asyncio.CancelledError
+            if texts != ["test"]:
+                raise TextRefusedError("too long")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(32)]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(asyncio.CancelledError):
+                await idx.get_embeddings(texts)
+            for _ in range(2):
+                with pytest.raises(TextRefusedError):
+                    await idx.get_embeddings(texts)
+        alone = [t[0] for t in asked if len(t) == 1 and t != ["test"]]
+        assert sorted(set(alone)) == sorted(texts)
+        assert len(alone) <= len(texts) + 1  # the one that was stopped
+
+    @pytest.mark.asyncio
+    async def test_notes_arent_blamed_when_openai_refuses_everything(self, cfg: MemclawConfig, idx: MemoryIndex):
+        for name in ("a", "b"):
+            (cfg.memory_dir / f"{name}.md").write_text(f"- note {name}")
+        refuse = AsyncMock(side_effect=TextRefusedError("billing limit"))
+        with patch.object(idx.openai, "embed", refuse), pytest.raises(EmbeddingUnavailableError):
+            await idx.sync()
+        assert refuse.await_count == 2 and not idx.skipped
+        assert await idx.sync()
+        assert not idx._files_without_embeddings()
+
+    @pytest.mark.asyncio
+    async def test_a_limit_reached_while_splitting_isnt_blamed_on_the_texts(self, idx: MemoryIndex):
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(texts)
+            if "part 0" in texts or len(calls) > 4:
+                raise TextRefusedError("no")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(32)]
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(EmbeddingUnavailableError):
+            await idx.get_embeddings(texts)
+        assert len(await idx.get_embeddings(texts)) == 32  # nothing is paused
+
+    @pytest.mark.asyncio
+    async def test_a_text_refused_once_and_accepted_later_in_the_note(self, idx: MemoryIndex):
+        embed, refused = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            if "same" in texts and len(refused) < 6:  # the first batch of 32, down to the text
+                refused.append(texts)
+                raise TextRefusedError("a passing problem")
+            return await embed(texts, model=model)
+        texts = ["same", *(f"part {i}" for i in range(39)), "same"]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(TextRefusedError):
+                await idx.get_embeddings(texts)
+            assert len(await idx.get_embeddings(texts)) == 41
+
+    @pytest.mark.asyncio
+    async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(len(texts))
+            if len(calls) == 2:
+                raise RuntimeError("stopped")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(50)]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(RuntimeError):
+                await idx.get_embeddings(texts)
+            assert len(await idx.get_embeddings(texts)) == 50
+        assert calls == [32, 18, 18]
 
     @pytest.mark.asyncio
     async def test_sync_reindexes_a_file_with_an_older_mtime(self, cfg: MemclawConfig, idx: MemoryIndex):
@@ -294,3 +444,52 @@ class TestSearchQueries:
 
     def test_a_malformed_keyword_query_finds_nothing(self, idx: MemoryIndex):
         assert idx.keyword_matches('"unterminated', limit=5) == []
+
+
+@pytest.mark.asyncio
+async def test_an_entry_added_while_a_note_is_read_is_indexed_next(
+    idx: MemoryIndex, cfg: MemclawConfig, monkeypatch
+):
+    """Another process (the bot, `memclaw mcp`) may append at any moment."""
+    monkeypatch.setattr(idx, "get_embeddings", AsyncMock(
+        side_effect=lambda texts: [np.ones(3, dtype=np.float32) for _ in texts]))
+    note = cfg.memory_subdir / "2026-01-01.md"
+    note.write_text("First entry\n")
+    os.utime(note, (1, 1))
+    read_text = Path.read_text
+
+    def read_then_append(self: Path, *args, **kwargs) -> str:
+        text = read_text(self, *args, **kwargs)
+        if self == note and "Second" not in text:
+            with open(note, "a") as f:
+                f.write("Second entry\n")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_then_append)
+    await idx.index_file(note)
+    assert await idx.sync() is True
+
+    chunks = [row[0] for row in idx.db.execute("SELECT content FROM chunks WHERE file_path = ?", (str(note),))]
+    assert any("Second entry" in chunk for chunk in chunks)
+
+
+def _open_vault(folder: str, together, results) -> None:
+    config = MemclawConfig(memory_dir=Path(folder))
+    together.wait()
+    try:
+        MemoryIndex(config).close()
+        results.put("opened")
+    except Exception as exc:
+        results.put(repr(exc))
+
+
+def test_several_processes_can_open_a_new_vault_at_once(tmp_path: Path):
+    """A coding tool starts `memclaw mcp` and a consolidation together."""
+    spawn = multiprocessing.get_context("spawn")
+    together, results = spawn.Barrier(6), spawn.Queue()
+    openers = [spawn.Process(target=_open_vault, args=(str(tmp_path / "new"), together, results)) for _ in range(6)]
+    for opener in openers:
+        opener.start()
+    assert [results.get(timeout=30) for _ in openers] == ["opened"] * 6
+    for opener in openers:
+        opener.join()

@@ -123,7 +123,8 @@ docker compose up -d --build
 - The Claude backend (`AGENT_BACKEND=claude`, the default) keeps one
   Claude Code CLI process running per active chat (closed on `/new`
   and shutdown). The Cursor backend (`AGENT_BACKEND=cursor`) runs a
-  single Cursor SDK bridge process (Node) shared by all chats.
+  single Cursor SDK bridge process (Node) shared by all chats, and a
+  second one for the minute or so that a consolidation takes.
 - Conversations resume after a restart: `sessions.json` lives in the
   data volume and Claude Code's own session files in the container's
   `~/.claude`. That directory isn't on the volume, so after a rebuild

@@ -1,0 +1,14 @@
+{
+  "name": "memclaw",
+  "description": "Memclaw, your personal memory, for Claude Code and Codex",
+  "owner": {
+    "name": "Emanuilo Jovanovic"
+  },
+  "plugins": [
+    {
+      "name": "memclaw",
+      "source": "./plugin",
+      "description": "Memclaw's memory of you in every session: loads it at the start, reminds the agent to save, and keeps it tidy"
+    }
+  ]
+}

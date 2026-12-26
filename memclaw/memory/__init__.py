@@ -12,15 +12,16 @@ Public:
   a query (vector + keyword, recency decay, near-duplicates dropped),
   reading the index through MemoryIndex's methods.
 - `Consolidator` (consolidation.py): distills the daily notes into
-  MEMORY.md, and is the only code that writes it. refs.py checks the
-  references it writes.
+  MEMORY.md, and is the only code that writes it; `consolidated_through`
+  tells how far it got. refs.py checks the references it writes, and lock.py
+  keeps two processes from consolidating at once.
 - `MemoryVault` (vault.py): the notes and the index opened together, one
   method per one-off `memclaw` command (save, search, index, consolidate).
 
 Other code imports from `memclaw.memory`, not from the modules inside.
 """
 
-from .consolidation import Consolidator
+from .consolidation import Consolidator, consolidated_through
 from .index import MemoryIndex
 from .media import PdfMeta, StoredMedia
 from .notes import MemoryStore
@@ -36,4 +37,5 @@ __all__ = [
     "PdfMeta",
     "SearchResult",
     "StoredMedia",
+    "consolidated_through",
 ]

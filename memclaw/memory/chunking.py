@@ -6,6 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# The most text in one chunk. The embedding model refuses more than 8192
+# tokens, which a long line without spaces (base64, minified code) can reach
+# while counting as a single word.
+_MAX_CHUNK_CHARS = 4000
+
 
 @dataclass
 class Chunk:
@@ -67,9 +72,11 @@ class _Chunker:
 
     def flush(self, end: int) -> None:
         content = "\n".join(self.current).strip()
-        if content and content != "---":
+        if content == "---":
+            return
+        for at in range(0, len(content), _MAX_CHUNK_CHARS):
             self.chunks.append(Chunk(file_path=self.file_path, line_start=self.start,
-                                     line_end=end, content=content))
+                                     line_end=end, content=content[at:at + _MAX_CHUNK_CHARS]))
 
     def _keep_overlap(self, i: int) -> None:
         """After a size split at line *i*: keep a tail of the entry for

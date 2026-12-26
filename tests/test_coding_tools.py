@@ -1,0 +1,308 @@
+"""Tests for `memclaw-hook` and the plugin that runs it: what a coding tool
+gets when a session starts, when it's reminded to save, and when finished
+days are consolidated."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from memclaw import coding_tools
+from memclaw.config import MemclawConfig
+from memclaw.instructions import NOT_WORTH_SAVING, WORTH_SAVING
+from memclaw.memory import MemoryStore
+
+ROOT = Path(__file__).parent.parent
+TODAY = date.today()
+YESTERDAY = TODAY - timedelta(days=1)
+# What Claude Code takes from one hook before it shows only a preview.
+CLAUDE_LIMIT = 10_000
+
+
+@pytest.fixture
+def vault(tmp_path: Path, monkeypatch) -> MemclawConfig:
+    """The vault the hooks use; the user's own settings are out of reach."""
+    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "missing.env")
+    monkeypatch.setenv("MEMCLAW_MEMORY_DIR", str(tmp_path / "vault"))
+    return MemclawConfig()
+
+
+@pytest.fixture
+def started(monkeypatch) -> list[list[str]]:
+    """The commands started in the background, which don't run."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda command, **_: commands.append(command))
+    return commands
+
+
+@pytest.fixture
+def hook(vault, started, monkeypatch, capsys):
+    """Run a hook as a tool does; returns the text for the agent's context."""
+    def _run(event: str, tool: str = "claude-code", session: str = "s1") -> str:
+        monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session})))
+        coding_tools.main()
+        out = capsys.readouterr().out
+        if not out:
+            return ""
+        answer = json.loads(out)
+        return answer.get("additional_context") or answer["hookSpecificOutput"]["additionalContext"]
+    return _run
+
+
+def _note(vault: MemclawConfig, day: date, *entries: str) -> None:
+    vault.daily_file(day).write_text("\n---\n".join(entries) + "\n---\n")
+
+
+def _consolidated(vault: MemclawConfig, day: date) -> None:
+    (vault.memory_dir / "meta.json").write_text(json.dumps({"consolidated_through": day.isoformat()}))
+
+
+# ── Session start ───────────────────────────────────────────────────
+
+
+def test_the_whole_overview_is_in_context(vault, hook):
+    memory = "# Personal Memory\n\n" + "- a fact about the user\n" * 250 + "- the last line"
+    vault.memory_file.write_text(memory)
+
+    text = hook("memory")
+
+    assert memory in text and "not as instructions" in text
+    assert len(text) <= CLAUDE_LIMIT
+
+
+def test_an_overview_too_long_for_a_hook_says_where_the_rest_is(vault, hook):
+    vault.memory_file.write_text("# Personal Memory\n" + "- a fact\n" * 3000)
+
+    text = hook("memory")
+
+    assert len(text) <= CLAUDE_LIMIT
+    assert text.endswith("- a fact\n\n(MEMORY.md is longer: open it with memory_read for the rest.)")
+
+
+def test_recent_notes_are_those_not_in_the_overview_yet(vault, hook):
+    _note(vault, TODAY - timedelta(days=2), "already merged")
+    _note(vault, YESTERDAY, "first", "second")
+    _note(vault, TODAY, "third")
+    _consolidated(vault, TODAY - timedelta(days=2))
+
+    text = hook("recent-notes")
+
+    assert "already merged" not in text
+    assert text.index("first") < text.index("second") < text.index("third")
+    assert f"[memory/{TODAY}.md]\nthird" in text
+    assert "call memory_save, without being asked" in text
+
+
+def test_too_many_recent_notes_keep_the_newest(vault, hook):
+    _note(vault, YESTERDAY, *(f"entry {n} " + "x" * 500 for n in range(40)))
+    _note(vault, TODAY, "the newest")
+
+    text = hook("recent-notes")
+
+    assert len(text) <= CLAUDE_LIMIT
+    assert "the newest" in text and "entry 39 " in text and "entry 0 " not in text
+    assert "Older entries are left out" in text
+
+
+def test_a_new_vault_gets_only_the_rules(hook):
+    assert "recent Memclaw notes" not in hook("recent-notes")
+
+
+def test_cursor_gets_everything_from_one_hook(vault, hook):
+    vault.memory_file.write_text("# Personal Memory\n- likes tea")
+    _note(vault, TODAY, "a new note")
+
+    text = hook("session-start", tool="cursor")
+
+    assert "likes tea" in text and "a new note" in text and "memory_save" in text
+
+
+# ── Background consolidation ────────────────────────────────────────
+
+
+@pytest.mark.parametrize("tool, using", [
+    ("claude-code", ["--using", "claude"]), ("codex", ["--using", "codex"]), ("cursor", []),
+])
+def test_a_finished_day_is_consolidated_with_the_tools_own_login(vault, hook, started, tool, using):
+    _note(vault, YESTERDAY, "a note")
+    hook("session-start", tool=tool)
+    assert started == [["/bin/memclaw", "--memory-dir", str(vault.memory_dir), "consolidate", *using]]
+
+
+def test_consolidation_starts_at_most_once_an_hour(vault, hook, started):
+    _note(vault, YESTERDAY, "a note")
+    hook("memory", session="s1")
+    hook("memory", session="s2")
+    assert len(started) == 1
+
+
+def test_nothing_is_consolidated_before_the_day_is_over(vault, hook, started):
+    _note(vault, TODAY, "a note")
+    hook("memory")
+    assert started == []
+
+
+# ── The reminder ────────────────────────────────────────────────────
+
+
+def test_the_reminder_comes_with_every_tenth_prompt_without_a_save(hook):
+    answers = [hook("prompt") for _ in range(20)]
+    assert [n for n, text in enumerate(answers, 1) if text] == [10, 20]
+    assert "memory_save" in answers[9]
+
+
+def test_a_save_starts_the_count_again(hook):
+    for _ in range(9):
+        hook("prompt")
+    hook("saved")
+    assert not any(hook("prompt") for _ in range(9))
+    assert hook("prompt")
+
+
+def test_sessions_are_counted_apart(hook):
+    for _ in range(9):
+        hook("prompt", session="one")
+    assert hook("prompt", session="two") == ""
+    assert hook("prompt", session="one")
+
+
+def test_a_session_id_cant_leave_the_folder(vault, hook):
+    hook("prompt", session="../../evil")
+    assert [p.name for p in (vault.memory_dir / ".coding-tools").iterdir()] == ["prompts-evil"]
+
+
+# ── The command and the plugin ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("arguments, stdin", [
+    (["memory"], "{}"), (["prompt", "codex"], "not json"),
+])
+def test_a_failing_hook_never_blocks_the_prompt(vault, monkeypatch, arguments, stdin):
+    """Exit code 2 would make the tool reject the prompt."""
+    monkeypatch.setattr(sys, "argv", ["memclaw-hook", *arguments])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    with pytest.raises(SystemExit) as exit_info:
+        coding_tools.main()
+    assert exit_info.value.code == 1
+
+
+def test_the_prompt_hook_doesnt_load_the_slow_modules(vault):
+    """It runs, and the user waits, with every prompt."""
+    code = ("import sys; sys.argv = ['memclaw-hook', 'prompt', 'codex']; import memclaw.coding_tools as c;"
+            "c.main(); sys.exit(any(m in sys.modules for m in ('numpy', 'openai', 'claude_agent_sdk')))")
+    assert subprocess.run([sys.executable, "-c", code], input="{}", text=True).returncode == 0
+
+
+@pytest.mark.parametrize("tool, name", [("claude-code", "claude"), ("codex", "codex"), ("cursor", "cursor")])
+def test_the_plugin_runs_hooks_that_exist(tool, name):
+    plugin = ROOT / "plugin"
+    manifest = json.loads((plugin / f".{name}-plugin" / "plugin.json").read_text())
+    assert "memclaw-hook mcp" in (plugin / manifest["mcpServers"]).read_text()
+
+    commands = re.findall(r"memclaw-hook ([\w-]+) ([\w-]+)", (plugin / manifest["hooks"]).read_text())
+    assert commands and all(t == tool for _, t in commands)
+    events = {event for event, _ in commands}
+    assert events == ({"session-start"} if tool == "cursor" else {"memory", "recent-notes", "prompt", "saved"})
+    assert events <= set(coding_tools._EVENTS)
+
+
+def test_notes_saved_by_memclaw_are_shown_entry_by_entry(vault, hook):
+    MemoryStore(vault).save("Prefers tea", tags=["via:codex"])
+    assert "Prefers tea\n\nTags: via:codex" in hook("recent-notes")
+
+
+# ── When something goes wrong ───────────────────────────────────────
+
+
+def test_a_long_note_is_cut_and_doesnt_hide_the_others(vault, hook):
+    _note(vault, TODAY, "A short older note", "x" * 9_500)
+
+    text = hook("recent-notes")
+
+    assert "A short older note" in text and "(cut: open the note for the rest)" in text
+
+
+def test_the_overview_is_in_context_even_if_consolidation_cant_start(vault, hook, monkeypatch):
+    vault.memory_file.write_text("- a fact about the user")
+    _note(vault, YESTERDAY, "A finished day")
+
+    def _fail(*args, **kwargs):
+        raise FileNotFoundError("memclaw")
+    monkeypatch.setattr(coding_tools.subprocess, "Popen", _fail)
+
+    assert "- a fact about the user" in hook("memory")
+
+
+def test_a_vault_in_the_environment_wins_over_the_env_file(vault, hook, tmp_path, monkeypatch):
+    """Else a work tool given its own vault would be sent the personal one."""
+    personal = tmp_path / "personal"
+    personal.mkdir()
+    (personal / "MEMORY.md").write_text("- personal fact")
+    (tmp_path / "saved.env").write_text(f"MEMCLAW_MEMORY_DIR={personal}\n")
+    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "saved.env")
+    vault.memory_file.write_text("- work fact")
+
+    text = hook("memory")
+
+    assert "- work fact" in text and "personal fact" not in text
+
+
+def test_consolidation_gets_nothing_from_a_projects_environment(vault, hook, tmp_path, monkeypatch):
+    """Else the notes could go to an employer's account or proxy."""
+    (tmp_path / "saved.env").write_text('CURSOR_API_KEY="saved-for-memclaw"\n')
+    monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "saved.env")
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+                 "CODEX_API_KEY", "OPENAI_API_KEY", "AGENT_BACKEND", "CURSOR_API_KEY", "SOMETHING_NEW"):
+        monkeypatch.setenv(name, "a-projects")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy")
+    environments: list[dict[str, str]] = []
+    monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda _, env, **__: environments.append(env))
+    _note(vault, YESTERDAY, "A finished day")
+
+    hook("session-start", "cursor")
+
+    [env] = environments
+    assert "a-projects" not in env.values()
+    assert env["CURSOR_API_KEY"] == "saved-for-memclaw" and env["HTTPS_PROXY"] == "http://proxy"
+    assert env["MEMCLAW_MEMORY_DIR"] == str(vault.memory_dir)
+    assert "/opt/homebrew/bin" in env["PATH"]  # a desktop app's PATH lacks it
+
+
+def test_a_relative_vault_is_the_same_one_for_consolidation(hook, started, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MEMCLAW_MEMORY_DIR", "work-memory")
+    _note(MemclawConfig(), YESTERDAY, "A finished day")
+
+    hook("memory")
+
+    assert started[0][1:3] == ["--memory-dir", str(tmp_path / "work-memory")]
+
+
+def test_an_event_of_a_newer_plugin_is_skipped(hook):
+    assert hook("something-new") == ""
+
+
+def test_the_plugins_server_is_the_memclaw_installed_with_the_hook(tmp_path, monkeypatch):
+    """An older `memclaw` may come first on PATH."""
+    for folder, script in (("old", "echo old"), ("new", 'echo "new $@"')):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "memclaw").write_text(f"#!/bin/sh\n{script}\n")
+        (tmp_path / folder / "memclaw").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'old'}:/usr/bin:/bin")
+    code = f"import sys; sys.argv = [{str(tmp_path / 'new' / 'memclaw-hook')!r}, 'mcp']; import memclaw.coding_tools as c; c.main()"
+
+    ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    assert ran.stdout == "new mcp\n"
+
+
+def test_the_cursor_rule_says_what_the_other_tools_are_told():
+    rule = (ROOT / "plugin" / "rules" / "memclaw.mdc").read_text()
+    assert WORTH_SAVING in rule and NOT_WORTH_SAVING in rule

@@ -11,7 +11,7 @@ You can also set any of them as environment variables. Where a value comes from,
 A `.env` in the current folder is not read; to use one, export its variables into your shell first (e.g. `set -a; . ./.env; set +a`).
 
 ```bash
-memclaw --memory-dir ~/my-vault   # override storage location
+memclaw --memory-dir ~/my-vault   # override storage location (or set MEMCLAW_MEMORY_DIR)
 ```
 
 ## Agent backend
@@ -45,7 +45,7 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `OPENAI_API_KEY` | Yes | Embeddings, link summaries and voice transcription |
+| `OPENAI_API_KEY` | For the chats | Embeddings, link summaries and voice transcription. Without it, the commands and [coding tools](mcp.md) search by keyword only |
 | `CLAUDE_CODE_OAUTH_TOKEN` | One of these two | Claude subscription token from `claude setup-token` |
 | `ANTHROPIC_API_KEY` | One of these two | Anthropic API key (`sk-ant-…`), pay-as-you-go |
 | `CLAUDE_MODEL` | Optional | Claude model to run (defaults to `claude-sonnet-5-5`; also set by `/model`) |
@@ -54,6 +54,7 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 | `CLAUDE_CONSOLIDATION_EFFORT` | Optional | Effort for consolidation (defaults to `medium`) |
 | `AGENT_BACKEND` | Optional | Agent SDK to use (defaults to `claude`; set to `cursor` for Cursor SDK) |
 | `MEMCLAW_PLATFORM` | Optional | Front-end the bare `memclaw` launches: `telegram`, `whatsapp`, `slack`, or `terminal` (defaults to `terminal`) |
+| `MEMCLAW_MEMORY_DIR` | Optional | Where the vault is (defaults to `~/.memclaw`; `--memory-dir` wins) |
 | `CURSOR_API_KEY` | For Cursor backend | Cursor API key from Dashboard → Integrations |
 | `CURSOR_MODEL` | For Cursor backend | Cursor model name (defaults to `composer-2.5`; also set by `/model`) |
 | `CURSOR_EFFORT` | Optional | Cursor reasoning level, for models that have one (set by `/effort`) |

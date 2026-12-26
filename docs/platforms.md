@@ -116,7 +116,7 @@ Started a new conversation.
 
 ### Direct commands
 
-These work without the agent — only the OpenAI key is needed.
+These work without the bot. Without an OpenAI key, search is by keyword only.
 
 ```bash
 memclaw save "Meeting at 3pm with the design team about the rebrand"
@@ -125,6 +125,7 @@ memclaw consolidate   # distill finished days' notes into MEMORY.md now
 memclaw index         # rebuild the search index
 memclaw status        # vault overview
 memclaw doctor        # check your OpenAI key can reach every model Memclaw uses
+memclaw mcp           # give another AI tool this memory (see mcp.md)
 ```
 
 If voice messages aren't transcribed or links arrive without a summary, run `memclaw doctor`. It probes `text-embedding-3-small` (search), `gpt-5-mini` (link summaries) and `whisper-1` (voice) and tells you which ones your OpenAI project can use. The same check runs at the end of the setup wizard.

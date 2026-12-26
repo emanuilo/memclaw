@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook session-start cursor",
+        "timeout": 30
+      }
+    ]
+  }
+}

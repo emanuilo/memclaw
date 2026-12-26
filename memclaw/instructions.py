@@ -106,6 +106,17 @@ finds anything else.
 {permanent_memory}
 """
 
+# What another AI tool should save: for `memclaw mcp` and the coding-tool
+# hooks. The Cursor plugin's rule (plugin/rules/memclaw.mdc) repeats it.
+WORTH_SAVING = (
+    "something that will matter in other projects or tools: a preference, a decision, "
+    "a person, or what a project is and where it stands"
+)
+NOT_WORTH_SAVING = (
+    "Don't save repository details, task progress or anything only this project needs. "
+    "Never save passwords or other secrets unless the user asks."
+)
+
 # Consolidation aims for ~6,000 characters of MEMORY.md;
 # this cap only guards against a runaway file.
 _MEMORY_PROMPT_CHARS = 20000

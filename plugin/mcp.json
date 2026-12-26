@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "memclaw": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "PATH=\"$PATH:$HOME/.local/bin\" exec memclaw-hook mcp"
+      ]
+    }
+  }
+}

@@ -25,6 +25,7 @@ from loguru import logger
 from ..config import MemclawConfig
 from ..history import save_copy
 from .index import MemoryIndex
+from .lock import file_lock
 from .notes import MemoryStore
 from .refs import check_references
 
@@ -54,6 +55,10 @@ overview of the user: a holistic profile plus an index into the detailed \
 notes. The details stay where they are — the daily files \
 (memory/YYYY-MM-DD.md) and the other notes are never deleted — and the \
 assistant opens them when a detail is needed.
+
+The daily notes and the current MEMORY.md are your only sources. Anything \
+else you were given about the user or this computer, such as an account's name \
+or email address, was added by the tool running you: never write it down.
 
 You will receive today's date, the daily files to merge in (each under a \
 "### YYYY-MM-DD" header — that entry lives in memory/YYYY-MM-DD.md), a list \
@@ -155,6 +160,26 @@ def _check_memory_text(text: str) -> None:
     raise RuntimeError(f"Consolidation reply is not a MEMORY.md: {preview!r}")
 
 
+def consolidated_through(config: MemclawConfig) -> date | None:
+    """The date of the last daily file that is in MEMORY.md, if any."""
+    try:
+        return date.fromisoformat(_read_meta(config).get("consolidated_through") or "")
+    except ValueError:
+        return None
+
+
+def _meta_path(config: MemclawConfig) -> Path:
+    return config.memory_dir / "meta.json"
+
+
+def _read_meta(config: MemclawConfig) -> dict:
+    try:
+        meta = json.loads(_meta_path(config).read_text())
+    except (OSError, ValueError):  # missing or unreadable: start over
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 class Consolidator:
     """Distills the daily files not in MEMORY.md yet into it.
 
@@ -184,14 +209,22 @@ class Consolidator:
         whether MEMORY.md was rewritten.
 
         *force* runs it below `consolidation_threshold`; *since* takes the
-        daily files after that date instead of after the last one done."""
-        consolidated_through = since if since is not None else self._read_consolidated_through()
+        daily files after that date instead of after the last one done.
+        Does nothing while another process is consolidating this vault."""
+        with file_lock(self.config.memory_dir / ".consolidation.lock", wait=False) as locked:
+            if locked:
+                return await self._consolidate(force=force, since=since)
+        logger.info("Consolidation is already running in another process")
+        return False
+
+    async def _consolidate(self, *, force: bool, since: date | None) -> bool:
+        through_before = since if since is not None else consolidated_through(self.config)
 
         # Today's file is still being written to; it's consolidated once the
         # day is over, so nothing saved later today is skipped.
         today = date.today()
         unconsolidated = [
-            path for path in self._store.list_unconsolidated_files(consolidated_through)
+            path for path in self._store.list_unconsolidated_files(through_before)
             if date.fromisoformat(path.stem) < today
         ]
         if not unconsolidated:
@@ -333,27 +366,10 @@ class Consolidator:
 
     # ── The marker (meta.json) ───────────────────────────────────────
 
-    @property
-    def _meta_path(self) -> Path:
-        return self.config.memory_dir / "meta.json"
-
-    def _read_meta(self) -> dict:
-        try:
-            meta = json.loads(self._meta_path.read_text())
-        except (OSError, ValueError):  # missing or unreadable: start over
-            return {}
-        return meta if isinstance(meta, dict) else {}
-
-    def _read_consolidated_through(self) -> date | None:
-        """The date of the last daily file consolidated, if any."""
-        try:
-            return date.fromisoformat(self._read_meta().get("consolidated_through") or "")
-        except ValueError:
-            return None
-
     def _write_consolidated_through(self, through: date) -> None:
-        meta = self._read_meta()
+        meta = _read_meta(self.config)
         meta["consolidated_through"] = through.isoformat()
-        tmp = self._meta_path.with_suffix(".tmp")
+        path = _meta_path(self.config)
+        tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(meta, indent=2))
-        tmp.replace(self._meta_path)
+        tmp.replace(path)

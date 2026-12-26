@@ -41,6 +41,7 @@ The setup wizard asks where you want to talk to Memclaw — **Telegram**, **What
 
 - Per-platform setup (BotFather, WhatsApp pairing, the Slack manifest): [docs/platforms.md](docs/platforms.md)
 - Running it 24/7 on a server: [docs/docker.md](docs/docker.md)
+- Automatic memory in Claude Code, Codex and Cursor, no bot or API key needed: [docs/mcp.md](docs/mcp.md)
 - Upgrading from 2.x: [docs/upgrading.md](docs/upgrading.md)
 
 ## What you can send it
@@ -88,7 +89,7 @@ Memclaw is local-first, not offline. Here's exactly where your data goes:
 | **Anthropic** (or **Cursor**) | Your messages and photos, `MEMORY.md`, the matching memory snippets, notes the agent opens, and the past day's notes during consolidation. |
 | **Your chat app** | The conversation itself, as with any bot. Telegram photos and PDFs stay on Telegram; Memclaw keeps a reference and a description. |
 
-Memclaw itself sends nothing anywhere else.
+Memclaw itself sends nothing anywhere else. If you [add it to a coding tool](docs/mcp.md), your `MEMORY.md` and recent notes go to that tool's AI provider in every session, and so do the notes it opens.
 
 ## Configuration
 

@@ -11,9 +11,10 @@ import click
 from rich.console import Console
 from rich.panel import Panel
 
-from . import backends, bot
-from .config import MemclawConfig, reload_env_file
+from . import backends, bot, mcp_server
+from .config import MemclawConfig, reload_env_file, use_own_environment
 from .memory import MemoryVault
+from .openai_client import EmbeddingUnavailableError
 from .setup import needs_setup, print_logo, run_doctor, run_setup
 
 console = Console()
@@ -69,7 +70,6 @@ def cli(ctx, memory_dir):
 def save(ctx, content):
     """Save a memory directly (no agent needed)."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
     with MemoryVault(config) as vault:
         file_path = asyncio.run(vault.save(content))
     console.print(f"[green]✓[/green] Memory saved to [bold]{file_path.name}[/bold]")
@@ -82,7 +82,6 @@ def save(ctx, content):
 def search(ctx, query_text, limit):
     """Search your memories (no agent needed)."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
     with MemoryVault(config) as vault:
         results = asyncio.run(vault.search(query_text, limit=limit))
 
@@ -101,12 +100,19 @@ def search(ctx, query_text, limit):
 
 @cli.command()
 @click.option("--since", "since_date", default=None, help="Consolidate daily files after this date (YYYY-MM-DD)")
+@click.option("--using", type=click.Choice(["claude", "codex"]), default=None,
+              help="Use the login of your installed Claude Code or Codex")
 @click.pass_context
-def consolidate(ctx, since_date):
+def consolidate(ctx, since_date, using):
     """Consolidate daily memory files into MEMORY.md."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_backend(config)
-    _require_openai(config)
+    if using:
+        use_own_environment()
+        config = MemclawConfig(memory_dir=config.memory_dir)
+    backend = backends.consolidation_backend(config, using)
+    if backend is None:
+        console.print(f"[red]Error:[/red] {backends.configuration_problem(config)}")
+        raise SystemExit(1)
 
     since = None
     if since_date:
@@ -117,17 +123,19 @@ def consolidate(ctx, since_date):
             raise SystemExit(1)
 
     async def _run(vault: MemoryVault) -> bool:
-        backend = backends.build_backend(config)
         with console.status("[cyan]Syncing index...[/cyan]"):
             await vault.sync_or_warn()
         with console.status("[cyan]Running consolidation...[/cyan]"):
-            return await vault.consolidate(backend, since=since)
+            try:
+                return await vault.consolidate(backend, since=since)
+            finally:
+                await backend.on_agent_shutdown()
 
     with MemoryVault(config) as vault:
         if asyncio.run(_run(vault)):
             console.print("[green]Consolidation complete.[/green] MEMORY.md has been updated.")
         else:
-            console.print("[yellow]No daily files to consolidate.[/yellow]")
+            console.print("[yellow]Nothing to consolidate, or it is already running.[/yellow]")
 
 
 @cli.command(name="index")
@@ -135,12 +143,29 @@ def consolidate(ctx, since_date):
 def rebuild_index(ctx):
     """Rebuild the search index from all memory files."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
     with MemoryVault(config) as vault:
-        changed, stats = asyncio.run(vault.reindex())
+        try:
+            changed, stats = asyncio.run(vault.reindex())
+        except EmbeddingUnavailableError as exc:
+            console.print("[red]Error:[/red] some notes can only be found by keyword for now.")
+            console.print(f"  {exc}", markup=False)
+            _print_skipped(vault.index.skipped)
+            raise SystemExit(1) from exc
+        skipped = vault.index.skipped
 
-    console.print(f"[green]✓[/green] Index {'updated' if changed else 'already up to date'}")
+    if not skipped:
+        console.print(f"[green]✓[/green] Index {'updated' if changed else 'already up to date'}")
     console.print(f"  Chunks: {stats['chunks']}  Files: {stats['files']}")
+    if skipped:
+        _print_skipped(skipped)
+        raise SystemExit(1)
+
+
+def _print_skipped(skipped: dict[str, str]) -> None:
+    if skipped:
+        console.print("[red]Error:[/red] these notes can't be found, or only by keyword:")
+    for path, reason in skipped.items():
+        console.print(f"  {path}: {reason}", markup=False)
 
 
 @cli.command()
@@ -162,6 +187,17 @@ def status(ctx):
             border_style="bright_cyan",
         )
     )
+
+
+@cli.command()
+@click.option("--read-only", is_flag=True, help="Offer search and reading only, not saving")
+@click.pass_context
+def mcp(ctx, read_only):
+    """Give another AI tool this memory over MCP (the tool runs this command)."""
+    # The AI tool passes on its own environment, which may hold a project's or
+    # an employer's key: the user's notes go to the account set in Memclaw.
+    reload_env_file()
+    asyncio.run(mcp_server.serve(_config(ctx), read_only=read_only))
 
 
 @cli.command()

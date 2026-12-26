@@ -37,7 +37,8 @@ from memclaw.backends.cursor.sdk_adapter import (
     record_interaction_usage,
 )
 from memclaw.backends.mcp_bridge import HttpMcpServer
-from memclaw.backends.cursor.hooks import cursor_hooks_installed
+from memclaw.backends.cursor.bridge import CursorBridge
+from memclaw.backends.cursor.hooks import cursor_hooks_installed, cursor_hooks_status
 from memclaw.config import ClaudeSettings, CursorSettings, MemclawConfig, OpenAISettings
 
 
@@ -474,34 +475,67 @@ def _sdk_model(model_id, *, effort_values=()):
 
 class TestCursorAgentBackendRuns:
     @pytest.mark.asyncio
-    async def test_run_one_shot(self, tmp_path):
+    async def test_run_one_shot_runs_in_a_folder_of_its_own(self, tmp_path):
+        """With its own hooks: the vault's may be damaged, or a running bot's."""
         backend = _backend(tmp_path)
         client = _make_client()
+        folders: list[Path] = []
 
-        with _patched(backend, client), patch(
-            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
-        ) as mock_prompt:
-            mock_prompt.return_value = SimpleNamespace(result="Hello from Cursor")
+        async def _launch(bridge):
+            folders.append(Path(bridge._cwd))
+            return client
+
+        async def _prompt(prompt, options, *, client):
+            assert "System" in prompt and "User" in prompt
+            assert options.local.cwd == str(folders[0])
+            assert cursor_hooks_status(folders[0]).startswith("ready")
+            return SimpleNamespace(result="Hello from Cursor")
+
+        with patch.object(CursorBridge, "launch", _launch), patch("cursor_sdk.AsyncAgent.prompt", _prompt):
             text = await backend.run_one_shot(system_prompt="System", user_message="User")
 
         assert text == "Hello from Cursor"
-        mock_prompt.assert_awaited_once()
-        call_prompt = mock_prompt.await_args.args[0]
-        assert "System" in call_prompt
-        assert "User" in call_prompt
-        assert mock_prompt.await_args.kwargs["client"] is client
+        client.aclose.assert_awaited_once()
+        # In the vault, where no one else can add rules, and always the same.
+        assert folders == [tmp_path / "m" / ".cursor-consolidation"]
+        assert [p.name for p in folders[0].iterdir()] == [".cursor"]
+        assert not (tmp_path / "m" / ".cursor").exists()
+
+    @pytest.mark.asyncio
+    async def test_run_one_shot_closes_a_bridge_that_was_still_starting(self, tmp_path):
+        backend = _backend(tmp_path)
+        client = _make_client()
+
+        async def _launch(_bridge):
+            await asyncio.sleep(0.05)
+            return client
+
+        with patch.object(CursorBridge, "launch", _launch):
+            call = asyncio.create_task(backend.run_one_shot(system_prompt="S", user_message="U"))
+            await asyncio.sleep(0.01)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+        client.aclose.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_run_one_shot_empty_result_raises(self, tmp_path):
         backend = _backend(tmp_path)
-        client = _make_client()
-
-        with _patched(backend, client), patch(
-            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock
-        ) as mock_prompt:
-            mock_prompt.return_value = SimpleNamespace(result="")
+        with patch.object(CursorBridge, "launch", AsyncMock(return_value=_make_client())), patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock, return_value=SimpleNamespace(result=""),
+        ):
             with pytest.raises(RuntimeError, match="no text"):
                 await backend.run_one_shot(system_prompt="S", user_message="U")
+
+    @pytest.mark.asyncio
+    async def test_run_one_shot_needs_the_hooks_that_block_cursors_tools(self, tmp_path):
+        backend = _backend(tmp_path)
+        with patch("memclaw.backends.cursor.backend.install_hooks", return_value=False), patch(
+            "cursor_sdk.AsyncAgent.prompt", new_callable=AsyncMock,
+        ) as prompt:
+            with pytest.raises(RuntimeError, match="hooks"):
+                await backend.run_one_shot(system_prompt="S", user_message="U")
+        prompt.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_run_one_shot_missing_key_raises(self, tmp_path):
