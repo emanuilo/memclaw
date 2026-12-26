@@ -305,6 +305,21 @@ class TestIndexScope:
         assert len(await idx.get_embeddings(texts)) == 32  # nothing is paused
 
     @pytest.mark.asyncio
+    async def test_a_text_refused_once_and_accepted_later_in_the_note(self, idx: MemoryIndex):
+        embed, refused = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            if "same" in texts and len(refused) < 6:  # the first batch of 32, down to the text
+                refused.append(texts)
+                raise TextRefusedError("a passing problem")
+            return await embed(texts, model=model)
+        texts = ["same", *(f"part {i}" for i in range(39)), "same"]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(TextRefusedError):
+                await idx.get_embeddings(texts)
+            assert len(await idx.get_embeddings(texts)) == 41
+
+    @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
         embed, calls = idx.openai.embed, []
 

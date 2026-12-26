@@ -95,12 +95,15 @@ class PartwiseEmbedder:
         Raises TextRefusedError at the end if any text was refused, and
         EmbeddingUnavailableError at once if OpenAI refuses any text."""
         wanted = [i for i, text in enumerate(texts) if not self._is_paused(text)]
+        missing = set(range(len(texts)))
         for start in range(0, len(wanted), EMBEDDING_BATCH):
             async for accepted in self._embed_part(client, texts, wanted[start:start + EMBEDDING_BATCH], model):
+                missing -= {i for i, _ in accepted}
                 yield accepted
-        for text in texts:
-            if text in self._refused:
-                raise TextRefusedError(self._refused[text][1])
+        if missing:
+            # No reason if the same text was accepted meanwhile, in another call.
+            _, reason = self._refused.get(texts[min(missing)], (0.0, "OpenAI refused to embed it"))
+            raise TextRefusedError(reason)
 
     async def _embed_part(
         self, client: OpenAIClient, texts: list[str], part: list[int], model: str, *, probed: bool = False,
