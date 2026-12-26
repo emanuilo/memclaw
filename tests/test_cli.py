@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
@@ -11,6 +12,7 @@ from click.testing import CliRunner
 from memclaw import backends
 from memclaw.bot import Platform
 from memclaw.cli import cli
+from memclaw.openai_client import TextRefusedError
 
 
 @pytest.fixture(autouse=True)
@@ -109,6 +111,15 @@ def test_index_names_the_notes_it_could_not_index(tmp_path: Path):
     (tmp_path / "m" / "old.md").write_bytes("caf\u00e9".encode("latin-1"))
     output = _run(tmp_path, "index", exit_code=1)
     assert "UnicodeDecodeError" in output and "up to date" not in output
+
+
+def test_index_says_when_openai_refuses_everything(tmp_path: Path, monkeypatch):
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "old.md").write_bytes("caf\u00e9".encode("latin-1"))
+    refuse = AsyncMock(side_effect=TextRefusedError("billing limit"))
+    monkeypatch.setattr("memclaw.openai_client.OpenAIClient.embed", refuse)
+    output = _run(tmp_path, "index", exit_code=1)
+    assert "billing limit" in output and "UnicodeDecodeError" in output
 
 
 def test_search_with_nothing_saved(tmp_path: Path):

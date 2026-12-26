@@ -116,7 +116,7 @@ class PartwiseEmbedder:
                 self._refused.pop(texts[i], None)
             yield list(zip(part, vectors))
             return
-        if not probed:
+        if not probed or len(part) == 1:  # never blame a text for a limit reached meanwhile
             await _check_not_all_refused(client, model)
         if len(part) == 1:
             self._refused[texts[part[0]]] = (time.monotonic(), reason)

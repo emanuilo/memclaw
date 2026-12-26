@@ -14,6 +14,7 @@ from rich.panel import Panel
 from . import backends, bot, mcp_server
 from .config import MemclawConfig, reload_env_file, use_own_environment
 from .memory import MemoryVault
+from .openai_client import EmbeddingUnavailableError
 from .setup import needs_setup, print_logo, run_doctor, run_setup
 
 console = Console()
@@ -143,17 +144,28 @@ def rebuild_index(ctx):
     """Rebuild the search index from all memory files."""
     config: MemclawConfig = ctx.obj["config"]
     with MemoryVault(config) as vault:
-        changed, stats = asyncio.run(vault.reindex())
+        try:
+            changed, stats = asyncio.run(vault.reindex())
+        except EmbeddingUnavailableError as exc:
+            console.print("[red]Error:[/red] some notes can only be found by keyword for now.")
+            console.print(f"  {exc}", markup=False)
+            _print_skipped(vault.index.skipped)
+            raise SystemExit(1) from exc
         skipped = vault.index.skipped
 
     if not skipped:
         console.print(f"[green]✓[/green] Index {'updated' if changed else 'already up to date'}")
     console.print(f"  Chunks: {stats['chunks']}  Files: {stats['files']}")
     if skipped:
-        console.print("[red]Error:[/red] these notes can't be found, or only by keyword:")
-        for path, reason in skipped.items():
-            console.print(f"  {path}: {reason}", markup=False)
+        _print_skipped(skipped)
         raise SystemExit(1)
+
+
+def _print_skipped(skipped: dict[str, str]) -> None:
+    if skipped:
+        console.print("[red]Error:[/red] these notes can't be found, or only by keyword:")
+    for path, reason in skipped.items():
+        console.print(f"  {path}: {reason}", markup=False)
 
 
 @cli.command()

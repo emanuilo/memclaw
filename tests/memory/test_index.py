@@ -291,6 +291,20 @@ class TestIndexScope:
         assert not idx._files_without_embeddings()
 
     @pytest.mark.asyncio
+    async def test_a_limit_reached_while_splitting_isnt_blamed_on_the_texts(self, idx: MemoryIndex):
+        embed, calls = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            calls.append(texts)
+            if "part 0" in texts or len(calls) > 4:
+                raise TextRefusedError("no")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(32)]
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(EmbeddingUnavailableError):
+            await idx.get_embeddings(texts)
+        assert len(await idx.get_embeddings(texts)) == 32  # nothing is paused
+
+    @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):
         embed, calls = idx.openai.embed, []
 
