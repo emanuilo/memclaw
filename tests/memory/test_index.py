@@ -371,6 +371,17 @@ class TestModelSwitch:
             assert rows == [("h", "a"), ("h", "b")]
             index.close()
 
+    def test_a_failed_cache_migration_changes_nothing(self, cfg: MemclawConfig):
+        db = sqlite3.connect(cfg.db_path)
+        db.execute("CREATE TABLE embedding_cache (content_hash TEXT PRIMARY KEY, embedding BLOB, model TEXT, created_at TEXT)")
+        db.execute("INSERT INTO embedding_cache VALUES ('h', NULL, 'a', 'now')")  # the new table takes no NULL
+        db.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            MemoryIndex(cfg)
+        assert db.execute("SELECT content_hash FROM embedding_cache").fetchall() == [("h",)]
+        assert db.execute("SELECT name FROM sqlite_master WHERE name LIKE '%_old'").fetchall() == []
+        db.close()
+
     @pytest.mark.asyncio
     async def test_keyword_search_works_before_the_sync(self, cfg: MemclawConfig):
         index, _ = await self._switched(cfg)

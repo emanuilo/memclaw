@@ -15,6 +15,17 @@ from ..openai_client import EMBEDDING_MODEL
 from ..search_voice import SearchVoice, build_search_voice
 
 
+_EMBEDDING_CACHE = """
+            CREATE TABLE IF NOT EXISTS embedding_cache (
+                content_hash TEXT NOT NULL,
+                embedding    BLOB NOT NULL,
+                model        TEXT NOT NULL,
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (content_hash, model)
+            )
+        """
+
+
 def _create_schema(db: sqlite3.Connection) -> None:
     """Create the tables, the FTS5 index and its triggers if missing.
 
@@ -72,19 +83,8 @@ def _create_schema(db: sqlite3.Connection) -> None:
         """)
 
     # Embedding cache — avoids embedding unchanged content again.
-    old_cache = _set_aside_cache_of_one_model(db)
-    db.execute("""
-            CREATE TABLE IF NOT EXISTS embedding_cache (
-                content_hash TEXT NOT NULL,
-                embedding    BLOB NOT NULL,
-                model        TEXT NOT NULL,
-                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-                PRIMARY KEY (content_hash, model)
-            )
-        """)
-    if old_cache:
-        db.execute("INSERT INTO embedding_cache SELECT * FROM embedding_cache_old")
-        db.execute("DROP TABLE embedding_cache_old")
+    db.execute(_EMBEDDING_CACHE)
+    _migrate_embedding_cache(db)
 
     # What the stored embeddings were made with ("embedding_model"). No row:
     # a database from before local models, made with OpenAI's.
@@ -129,14 +129,24 @@ def _create_schema(db: sqlite3.Connection) -> None:
     _migrate_telegram_images(db)
 
 
-def _set_aside_cache_of_one_model(db: sqlite3.Connection) -> bool:
+def _migrate_embedding_cache(db: sqlite3.Connection) -> None:
     """One-time migration: the cache kept one embedding per text, so a switch
-    of models overwrote the other's. Returns True if it renamed that table."""
-    key = [row[1] for row in db.execute("PRAGMA table_info(embedding_cache)") if row[5]]
-    if key != ["content_hash"]:
-        return False
-    db.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_old")
-    return True
+    of models overwrote the other's. All or nothing, and safe when the bot and
+    a command start together."""
+    if not _keeps_one_model(db):
+        return
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        if _keeps_one_model(db):  # not migrated by another process meanwhile
+            db.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_old")
+            db.execute(_EMBEDDING_CACHE)
+            db.execute("INSERT INTO embedding_cache SELECT * FROM embedding_cache_old")
+            db.execute("DROP TABLE embedding_cache_old")
+
+
+def _keeps_one_model(db: sqlite3.Connection) -> bool:
+    columns = db.execute("PRAGMA table_info(embedding_cache)").fetchall()
+    return [name for _, name, *_, in_key in columns if in_key] == ["content_hash"]
 
 
 def _rename_platform_images(db: sqlite3.Connection) -> None:
