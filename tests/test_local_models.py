@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from memclaw.config import MemclawConfig, OpenAISettings
-from memclaw.local_models import EMBEDDING, WHISPER, LocalModels, ModelDownloadError, _batches
+from memclaw.local_models import EMBEDDING, WHISPER, LocalModels, ModelDownloadError
 from memclaw.openai_client import OpenAIClient
 from memclaw.search_voice import build_search_voice, link_summarizer
 
@@ -52,13 +52,6 @@ def test_download_resumes_and_never_repeats(tmp_path: Path, hub):
 def test_revisions_are_pinned_commits():
     for model in (EMBEDDING, WHISPER):
         assert len(model.revision) == 40
-
-
-def test_batches_stay_small_enough_for_memory():
-    windows = [[0] * n for n in (*[20] * 9, 2048, 2048, 2048, 5)]
-    batches = list(_batches(windows))
-    assert [w for batch in batches for w in batch] == windows
-    assert [len(batch) for batch in batches] == [8, 1, 1, 1, 1, 1]
 
 
 class _FakeTokenizer:

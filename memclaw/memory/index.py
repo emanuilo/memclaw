@@ -72,14 +72,19 @@ def _create_schema(db: sqlite3.Connection) -> None:
         """)
 
     # Embedding cache — avoids embedding unchanged content again.
+    old_cache = _set_aside_cache_of_one_model(db)
     db.execute("""
             CREATE TABLE IF NOT EXISTS embedding_cache (
-                content_hash TEXT PRIMARY KEY,
+                content_hash TEXT NOT NULL,
                 embedding    BLOB NOT NULL,
                 model        TEXT NOT NULL,
-                created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (content_hash, model)
             )
         """)
+    if old_cache:
+        db.execute("INSERT INTO embedding_cache SELECT * FROM embedding_cache_old")
+        db.execute("DROP TABLE embedding_cache_old")
 
     # What the stored embeddings were made with ("embedding_model"). No row:
     # a database from before local models, made with OpenAI's.
@@ -122,6 +127,16 @@ def _create_schema(db: sqlite3.Connection) -> None:
 
     _ensure_media_columns(db)
     _migrate_telegram_images(db)
+
+
+def _set_aside_cache_of_one_model(db: sqlite3.Connection) -> bool:
+    """One-time migration: the cache kept one embedding per text, so a switch
+    of models overwrote the other's. Returns True if it renamed that table."""
+    key = [row[1] for row in db.execute("PRAGMA table_info(embedding_cache)") if row[5]]
+    if key != ["content_hash"]:
+        return False
+    db.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_old")
+    return True
 
 
 def _rename_platform_images(db: sqlite3.Connection) -> None:

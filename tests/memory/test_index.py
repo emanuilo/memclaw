@@ -338,6 +338,40 @@ class TestModelSwitch:
         index.close()
 
     @pytest.mark.asyncio
+    async def test_switching_back_uses_the_cache(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        await index.sync()
+        embedded = len(local.texts)
+        other = _LocalStandIn()
+        other.embedding_model = "another-model"
+        index._models = other
+        await index.sync()
+        assert other.texts
+        index._models = local
+        await index.sync()
+        assert len(local.texts) == embedded
+        assert not index.needs_embedding()
+        index.close()
+
+    def test_a_cache_of_one_model_is_kept(self, cfg: MemclawConfig):
+        """Up to 3.1 the cache's key was the text alone."""
+        db = sqlite3.connect(cfg.db_path)
+        db.execute("""CREATE TABLE embedding_cache (content_hash TEXT PRIMARY KEY,
+            embedding BLOB NOT NULL, model TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+        db.execute("INSERT INTO embedding_cache (content_hash, embedding, model) VALUES ('h', x'00', 'a')")
+        db.commit()
+        db.close()
+        for _ in range(2):  # the second time there is nothing to migrate
+            index = MemoryIndex(cfg)
+            index.db.execute(
+                "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES ('h', x'01', 'b')")
+            index.db.commit()
+            rows = index.db.execute("SELECT content_hash, model FROM embedding_cache ORDER BY model").fetchall()
+            assert rows == [("h", "a"), ("h", "b")]
+            index.close()
+
+    @pytest.mark.asyncio
     async def test_keyword_search_works_before_the_sync(self, cfg: MemclawConfig):
         index, _ = await self._switched(cfg)
         [hit, *_] = await HybridSearch(cfg, index).search("flowerpot")

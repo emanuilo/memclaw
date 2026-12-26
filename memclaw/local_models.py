@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import io
 import threading
-from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
@@ -70,11 +69,6 @@ DOWNLOAD_SIZE = "1.4 GB"
 
 _MAX_TOKENS = 2048  # read at once; bge-m3 can take more, for more memory
 _OVERLAP = 50  # tokens a longer text's windows share
-# Windows embedded at once, and their tokens (padding included): memory use
-# grows with both. 2,048 tokens peak at about 1.7 GB.
-_BATCH = 8
-_BATCH_TOKENS = 2048
-_PAD = 1  # bge-m3's padding token
 
 
 def is_supported() -> bool:
@@ -96,6 +90,7 @@ class LocalModels:
         self._dir = models_dir
         self._embedder: tuple[Tokenizer, InferenceSession] | None = None
         self._loading = threading.Lock()
+        self._embedding = threading.Lock()
         self._transcribing = threading.Lock()
 
     def is_downloaded(self) -> bool:
@@ -140,16 +135,18 @@ class LocalModels:
         """A text longer than the model reads at once is cut into windows; its
         vector is the mean of theirs, so its end can be found too."""
         tokenizer, session = self._load_embedder()
-        windows: list[list[int]] = []
-        owners: list[int] = []  # the index of each window's text
-        for i, text in enumerate(texts):
+        means = []
+        for text in texts:
             encoded = tokenizer.encode(text)
+            vectors = []
+            # One window at a time, over all calls: it is as fast as several
+            # together, takes less memory, and what else is embedded can't
+            # change a text's vector (in the compressed model it would).
             for window in (encoded, *encoded.overflowing):
-                windows.append(window.ids)
-                owners.append(i)
-        vectors = np.concatenate([_run(session, batch) for batch in _batches(windows)])
-        means = np.stack([vectors[np.array(owners) == i].mean(axis=0) for i in range(len(texts))])
-        return _unit(means).tolist()
+                with self._embedding:
+                    vectors.append(_run(session, window.ids))
+            means.append(np.mean(vectors, axis=0))
+        return _unit(np.stack(means)).tolist()
 
     def _transcribe(self, audio: bytes) -> str:
         # Loaded for each message (about half a second) rather than kept: it
@@ -165,34 +162,19 @@ class LocalModels:
             return " ".join(segment.text.strip() for segment in segments)
 
 
-def _batches(windows: list[list[int]]) -> Iterator[list[list[int]]]:
-    """*windows* in order, as many together as the limits allow."""
-    batch: list[list[int]] = []
-    for window in windows:
-        longest = max(map(len, (*batch, window)))
-        if batch and (len(batch) == _BATCH or longest * (len(batch) + 1) > _BATCH_TOKENS):
-            yield batch
-            batch = []
-        batch.append(window)
-    if batch:
-        yield batch
-
-
-def _run(session: InferenceSession, windows: list[list[int]]) -> np.ndarray:
-    """The model's vector for each window (a list of token ids): what it makes
-    of the first token, which bge-m3 is trained to use for the whole text."""
+def _run(session: InferenceSession, window: list[int]) -> np.ndarray:
+    """The model's vector for one window (token ids): what it makes of the
+    first token, which bge-m3 is trained to use for the whole text."""
     from onnxruntime import RunOptions
 
     # Give memory back after each call: otherwise the peak is kept for as long
     # as the bot runs, next to what a voice message needs.
     options = RunOptions()
     options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
-    ids = np.full((len(windows), max(map(len, windows))), _PAD, dtype=np.int64)
-    for row, window in zip(ids, windows):
-        row[:len(window)] = window
-    mask = (ids != _PAD).astype(np.int64)
-    [tokens, *_] = session.run(None, {"input_ids": ids, "attention_mask": mask}, options)
-    return _unit(np.asarray(tokens)[:, 0])
+    ids = np.array([window], dtype=np.int64)
+    [tokens, *_] = session.run(
+        None, {"input_ids": ids, "attention_mask": np.ones_like(ids)}, options)
+    return _unit(np.asarray(tokens)[:, 0])[0]
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:

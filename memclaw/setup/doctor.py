@@ -77,11 +77,11 @@ def run_doctor(config: MemclawConfig, console: Console) -> bool:
 
 
 async def _probe_local(models: LocalModels) -> list[ProbeOutcome]:
-    return [
-        await _outcome("Embeddings (search)", EMBEDDING.name, models.embed(["ok"])),
-        await _outcome("Audio (voice messages)", WHISPER.name, models.transcribe(
-            silent_wav(), filename="probe.wav", mime_type="audio/wav")),
-    ]
+    search = await _outcome("Embeddings (search)", EMBEDDING.name, models.embed(["ok"]))
+    await models.close()  # not both in memory: a bot may be running with its own
+    voice = await _outcome("Audio (voice messages)", WHISPER.name, models.transcribe(
+        silent_wav(), filename="probe.wav", mime_type="audio/wav"))
+    return [search, voice]
 
 
 async def _outcome(name: str, model: str, call: Awaitable[object]) -> ProbeOutcome:
