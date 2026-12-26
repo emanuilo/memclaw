@@ -83,6 +83,7 @@ class MemclawAgent:
         # The tool executor holds per-turn state (chat id, found images), so
         # turns run one at a time, even across chats.
         self._turn_lock = asyncio.Lock()
+        self._sync_tasks: list[asyncio.Task[None]] = []
 
     # ── Sessions ─────────────────────────────────────────────────────
 
@@ -103,15 +104,25 @@ class MemclawAgent:
     # ── Startup / sync ───────────────────────────────────────────────
 
     async def start(self, *, include_backend: bool = True):
+        if self.index.needs_embedding():
+            # After a switch between OpenAI and local models. This can take
+            # minutes, so don't keep the user waiting for it.
+            logger.info("Embedding all notes and files again in the background; "
+                        "until that is done, search goes by keywords.")
+            self._sync_tasks.append(asyncio.create_task(self._sync_at_start()))
+        else:
+            await self._sync_at_start()
+        if include_backend:
+            await self.backend.on_agent_start(self._tools)
+            self._backend_started = True
+
+    async def _sync_at_start(self) -> None:
         try:
             await self.index.sync()
         except Exception as exc:
             # E.g. OpenAI unreachable. The bot still works; the background
             # sync (or the next start) indexes what's missing.
             logger.exception("Index sync at startup failed: {exc}", exc=exc)
-        if include_backend:
-            await self.backend.on_agent_start(self._tools)
-            self._backend_started = True
 
     async def aclose(self):
         """Async shutdown: stop consolidation, release backend resources,
@@ -133,7 +144,7 @@ class MemclawAgent:
                 except Exception as exc:
                     logger.warning("Background index sync failed: {exc}", exc=exc)
 
-        self._sync_task = asyncio.create_task(_sync_loop())
+        self._sync_tasks.append(asyncio.create_task(_sync_loop()))
 
     # ── Context builder ──────────────────────────────────────────────
 
@@ -197,7 +208,10 @@ class MemclawAgent:
         image_media_type: str = "image/jpeg",
         chat_id: str | None = None,
         on_tool: ProgressCallback | None = None,
+        search_text: str | None = None,
     ) -> tuple[str, list[dict]]:
+        """Run one turn. *search_text* is what to look for in the memories, if
+        not the whole *message*."""
         async with self._turn_lock:
             return await self._handle(
                 message,
@@ -205,6 +219,7 @@ class MemclawAgent:
                 image_media_type=image_media_type,
                 chat_id=chat_id,
                 on_tool=on_tool,
+                search_text=message if search_text is None else search_text,
             )
 
     async def _handle(
@@ -215,6 +230,7 @@ class MemclawAgent:
         image_media_type: str,
         chat_id: str | None,
         on_tool: ProgressCallback | None,
+        search_text: str,
     ) -> tuple[str, list[dict]]:
         self._found_media.clear()
         self._tools.context.chat_id = chat_id
@@ -227,7 +243,7 @@ class MemclawAgent:
         # A resumed (or live) session has the AGENTS.md / MEMORY.md it last
         # saw; send whichever changed since, once.
         context = await self.build_context(
-            message,
+            search_text,
             notes=turn.notes,
             agents_update=(
                 agent_instructions
@@ -292,8 +308,7 @@ class MemclawAgent:
             )
 
     def _close_sync_only(self) -> None:
-        task = getattr(self, "_sync_task", None)
-        if task is not None and not task.done():
+        for task in self._sync_tasks:
             task.cancel()
         self.consolidator.cancel()
         self.index.close()

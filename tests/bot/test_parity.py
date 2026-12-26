@@ -40,8 +40,7 @@ VOICE_PROMPT = (
 )
 TRANSCRIPTION_FAILED = (
     "I couldn't transcribe that voice message. "
-    "If you set up Memclaw recently, run `memclaw doctor` to check "
-    "your OpenAI key has access to the whisper-1 model."
+    "Run `memclaw doctor` to check that voice transcription works."
 )
 PHOTO = b"\x89PNG fake image bytes"
 AUDIO = b"OggS fake audio bytes"
@@ -132,7 +131,7 @@ class FakeAgent:
         FakeAgent.instances.append(self)
 
     async def handle(self, message, *, image_b64=None, image_media_type="image/jpeg",
-                     chat_id=None, on_tool=None):
+                     chat_id=None, on_tool=None, search_text=None):
         self.calls.append({
             "prompt": message, "image_b64": image_b64,
             "image_media_type": image_media_type, "chat_id": chat_id,
@@ -607,7 +606,7 @@ async def test_text_with_a_link(chat):
     await chat.text(LINK_TEXT)
     assert [c["prompt"] for c in chat.agent.calls] == [f"{LINK_TEXT}\n{NOTE}"]
     assert chat.env.openai.chats == [{
-        "model": "gpt-5-mini", "messages": SUMMARIZE_MESSAGES,
+        "model": "gpt-6.1-terra", "messages": SUMMARIZE_MESSAGES,
         "reasoning_effort": "low", "max_completion_tokens": 300,
     }]
     assert chat.replies == ["Got it."]

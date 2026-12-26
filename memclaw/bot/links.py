@@ -1,4 +1,5 @@
-"""Link summaries: find the URLs in a message, fetch each page and summarize it."""
+"""Links: find the URLs in a message, fetch each page and summarize it (or,
+without OpenAI, hand over its text for the agent to read)."""
 
 from __future__ import annotations
 
@@ -12,10 +13,16 @@ from loguru import logger
 from ..openai_client import OpenAIClient
 
 
+# Without summaries, the page texts of one message share this many characters:
+# they stay in the conversation, like a PDF's text.
+_MAX_CONTENT_CHARS = 10_000
+
+
 class LinkProcessor:
     """Extract URLs from text, fetch page content, and generate summaries."""
 
-    def __init__(self, openai: OpenAIClient):
+    def __init__(self, openai: OpenAIClient | None):
+        """*openai* writes the summaries; None leaves the page text as it is."""
         self.openai = openai
         self._url_re = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
 
@@ -73,12 +80,12 @@ class LinkProcessor:
         text = re.sub(r"\s+", " ", text).strip()
         return text[:max_chars]
 
-    async def summarize(self, content: str, url: str) -> str | None:
+    async def summarize(self, content: str, url: str, openai: OpenAIClient) -> str | None:
         """The page's summary, or None if the summary call failed (logged),
         the same as for a page that couldn't be fetched: the agent gets no
         summary rather than the error text presented as one."""
         try:
-            return await self.openai.chat([
+            return await openai.chat([
                 {
                     "role": "system",
                     "content": (
@@ -94,13 +101,21 @@ class LinkProcessor:
 
     async def process_links(self, text: str) -> list[dict]:
         """Extract URLs, fetch content, summarize. Returns [{url, summary}];
-        the summary is None when the page couldn't be fetched or summarized."""
+        the summary is None when the page couldn't be fetched or summarized.
+        Without OpenAI: [{url, content}], None when it couldn't be fetched."""
         urls = self.extract_urls(text)
         results: list[dict] = []
 
         for url in urls:
             content = await self.fetch_content(url)
-            summary = await self.summarize(content, url) if content else None
+            if self.openai is None:
+                results.append({"url": url, "content": content})
+                continue
+            summary = await self.summarize(content, url, self.openai) if content else None
             results.append({"url": url, "summary": summary})
 
+        if self.openai is None:
+            fetched = [r for r in results if r["content"]]
+            for result in fetched:
+                result["content"] = result["content"][:_MAX_CONTENT_CHARS // len(fetched)]
         return results

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import sqlite3
 from pathlib import Path
@@ -8,9 +9,21 @@ import numpy as np
 from loguru import logger
 
 from .chunking import Chunk, chunk_text
-from .media import MediaStore
+from .media import Failures, MediaStore
 from ..config import MemclawConfig
-from ..openai_client import OpenAIClient
+from ..openai_client import EMBEDDING_MODEL
+from ..search_voice import SearchVoice, build_search_voice
+
+
+_EMBEDDING_CACHE = """
+            CREATE TABLE IF NOT EXISTS embedding_cache (
+                content_hash TEXT NOT NULL,
+                embedding    BLOB NOT NULL,
+                model        TEXT NOT NULL,
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (content_hash, model)
+            )
+        """
 
 
 def _create_schema(db: sqlite3.Connection) -> None:
@@ -69,13 +82,16 @@ def _create_schema(db: sqlite3.Connection) -> None:
             )
         """)
 
-    # Embedding cache — avoids redundant OpenAI API calls for unchanged content.
+    # Embedding cache — avoids embedding unchanged content again.
+    db.execute(_EMBEDDING_CACHE)
+    _migrate_embedding_cache(db)
+
+    # What the stored embeddings were made with ("embedding_model"). No row:
+    # a database from before local models, made with OpenAI's.
     db.execute("""
-            CREATE TABLE IF NOT EXISTS embedding_cache (
-                content_hash TEXT PRIMARY KEY,
-                embedding    BLOB NOT NULL,
-                model        TEXT NOT NULL,
-                created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+            CREATE TABLE IF NOT EXISTS index_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             )
         """)
 
@@ -111,6 +127,26 @@ def _create_schema(db: sqlite3.Connection) -> None:
 
     _ensure_media_columns(db)
     _migrate_telegram_images(db)
+
+
+def _migrate_embedding_cache(db: sqlite3.Connection) -> None:
+    """One-time migration: the cache kept one embedding per text, so a switch
+    of models overwrote the other's. All or nothing, and safe when the bot and
+    a command start together."""
+    if not _keeps_one_model(db):
+        return
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        if _keeps_one_model(db):  # not migrated by another process meanwhile
+            db.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_old")
+            db.execute(_EMBEDDING_CACHE)
+            db.execute("INSERT INTO embedding_cache SELECT * FROM embedding_cache_old")
+            db.execute("DROP TABLE embedding_cache_old")
+
+
+def _keeps_one_model(db: sqlite3.Connection) -> bool:
+    columns = db.execute("PRAGMA table_info(embedding_cache)").fetchall()
+    return [name for _, name, *_, in_key in columns if in_key] == ["content_hash"]
 
 
 def _rename_platform_images(db: sqlite3.Connection) -> None:
@@ -149,6 +185,19 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
+def _drop_embeddings_of_other_sizes(db: sqlite3.Connection, media: MediaStore, model: str) -> None:
+    """Forget vectors that can't be *model*'s, the current one: a Memclaw still
+    running on the old settings may have added some after the switch."""
+    row = db.execute(
+        "SELECT length(embedding) FROM embedding_cache WHERE model = ? LIMIT 1", (model,),
+    ).fetchone()
+    if row is None:
+        return
+    with db:
+        db.execute("UPDATE chunks SET embedding = NULL WHERE length(embedding) != ?", row)
+        media.drop_embeddings(keep_size=row[0])
+
+
 class MemoryIndex:
     """SQLite-based index with FTS5 keyword search and numpy vector search.
 
@@ -158,7 +207,8 @@ class MemoryIndex:
 
     def __init__(self, config: MemclawConfig):
         self.config = config
-        self._openai: OpenAIClient | None = None
+        self._models: SearchVoice | None = None
+        self._syncing = asyncio.Lock()
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
         # Looked up per call, so they always embed the way the index does.
@@ -171,20 +221,27 @@ class MemoryIndex:
         self.db.commit()
 
     @property
-    def openai(self) -> OpenAIClient:
-        if self._openai is None:
-            self._openai = OpenAIClient(self.config.openai.api_key)
-        return self._openai
+    def models(self) -> SearchVoice:
+        """What makes the embeddings: OpenAI or the local model."""
+        if self._models is None:
+            self._models = build_search_voice(self.config)
+        return self._models
 
     # ------------------------------------------------------------------
     # Embeddings
     # ------------------------------------------------------------------
 
+    async def get_embedding(self, text: str) -> np.ndarray:
+        results = await self.get_embeddings([text])
+        return results[0]
+
     async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
+        """The embeddings of *texts*, in order."""
         if not texts:
             return []
 
-        model = self.config.memory.embedding_model
+        self._drop_other_models_embeddings()
+        model = self.models.embedding_model
 
         # Compute content hashes and check cache
         hashes = [hashlib.sha256(t.encode()).hexdigest() for t in texts]
@@ -204,7 +261,7 @@ class MemoryIndex:
         # Fetch embeddings for uncached texts only
         if uncached_indices:
             uncached_texts = [texts[i] for i in uncached_indices]
-            vectors = await self.openai.embed(uncached_texts, model=model)
+            vectors = await self.models.embed(uncached_texts)
             new_embeddings = [np.array(v, dtype=np.float32) for v in vectors]
 
             for idx, emb in zip(uncached_indices, new_embeddings):
@@ -217,9 +274,36 @@ class MemoryIndex:
 
         return [found[i] for i in range(len(texts))]
 
-    async def get_embedding(self, text: str) -> np.ndarray:
-        results = await self.get_embeddings([text])
-        return results[0]
+    def _made_with_current_model(self) -> bool:
+        row = self.db.execute(
+            "SELECT value FROM index_meta WHERE key = 'embedding_model'").fetchone()
+        return (row[0] if row else EMBEDDING_MODEL) == self.models.embedding_model
+
+    def _drop_other_models_embeddings(self) -> None:
+        """After a switch between OpenAI and local models, forget the stored
+        embeddings: they can't be compared with the new model's. The texts
+        stay, so keyword search works until `sync` has embedded them again."""
+        if self._made_with_current_model():
+            return
+        with self.db:
+            self.db.execute("UPDATE chunks SET embedding = NULL WHERE embedding IS NOT NULL")
+            self.media.drop_embeddings()
+            self.db.execute(
+                "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('embedding_model', ?)",
+                (self.models.embedding_model,),
+            )
+
+    def needs_embedding(self) -> bool:
+        """Whether stored texts still wait for the current model's embeddings."""
+        return (
+            not self._made_with_current_model()
+            or bool(self._files_without_embeddings())
+            or self.media.lacks_embeddings()
+        )
+
+    def _files_without_embeddings(self) -> set[str]:
+        return {r[0] for r in self.db.execute(
+            "SELECT DISTINCT file_path FROM chunks WHERE embedding IS NULL")}
 
     @staticmethod
     def serialize_embedding(embedding: np.ndarray) -> bytes:
@@ -290,20 +374,30 @@ class MemoryIndex:
             )
 
     async def sync(self) -> bool:
-        """Re-index any memory files that have changed since last indexed.
+        """Re-index any memory files that have changed since last indexed,
+        and everything after a switch to another embedding model.
 
-        Returns True if anything was updated.
+        Returns True if anything was updated. A file that can't be indexed
+        doesn't stop the others; its error is raised at the end.
         """
+        async with self._syncing:
+            return await self._sync()
+
+    async def _sync(self) -> bool:
+        self._drop_other_models_embeddings()
+        _drop_embeddings_of_other_sizes(self.db, self.media, self.models.embedding_model)
         changed = False
+        failures = Failures()
         files = self.indexable_files()
+        without_embeddings = self._files_without_embeddings()
         for md_file in files:
             mtime = md_file.stat().st_mtime
             row = self.db.execute(
                 "SELECT mtime FROM file_meta WHERE file_path = ?",
                 (str(md_file),),
             ).fetchone()
-            if row is None or mtime != row[0]:
-                await self.index_file(md_file)
+            if row is None or mtime != row[0] or str(md_file) in without_embeddings:
+                await failures.run(self.index_file(md_file))
                 changed = True
 
         # Remove entries for deleted (or no longer indexable) files
@@ -317,6 +411,8 @@ class MemoryIndex:
 
         if changed:
             self.db.commit()
+        changed = await self.media.embed_missing(failures) or changed
+        failures.raise_first()
         return changed
 
     # ------------------------------------------------------------------
@@ -332,10 +428,12 @@ class MemoryIndex:
         ).fetchone()
         return count, max_id
 
-    def chunk_embeddings(self) -> list[tuple[int, np.ndarray]]:
-        """(chunk id, embedding) of every chunk that has one."""
+    def chunk_embeddings(self, size: int) -> list[tuple[int, np.ndarray]]:
+        """(chunk id, embedding) of every chunk that has one with *size*
+        numbers, the size of the query's."""
         rows = self.db.execute(
-            "SELECT id, embedding FROM chunks WHERE embedding IS NOT NULL"
+            "SELECT id, embedding FROM chunks WHERE length(embedding) = ?",
+            (size * np.dtype(np.float32).itemsize,),
         ).fetchall()
         return [(chunk_id, self.deserialize_embedding(blob)) for chunk_id, blob in rows]
 

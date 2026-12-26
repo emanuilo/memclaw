@@ -155,7 +155,7 @@ Retrieval is how long-term memory becomes useful. When the agent needs to find s
 
 Every search combines two strategies:
 
-- **Vector search (70% weight):** Each memory chunk has an embedding vector (from OpenAI's `text-embedding-3-small`). The query is embedded too, and cosine similarity finds the semantically closest chunks. This catches meaning even when the words are different — searching "canine" finds "my dog Max".
+- **Vector search (70% weight):** Each memory chunk has an embedding vector (from OpenAI's `text-embedding-3-small`, or `bge-m3` on this computer). The query is embedded too, and cosine similarity finds the semantically closest chunks. This catches meaning even when the words are different — searching "canine" finds "my dog Max".
 - **Keyword search (30% weight):** SQLite FTS5 with BM25 scoring. This catches exact matches that vector search might miss — searching "2025-03-01" finds entries with that literal date.
 
 The keyword query is built from the message, not passed to FTS5 as-is: each word is quoted (so punctuation like `What's` or `INV-48213` can't break the query syntax), very common words are dropped, and the rest are OR-ed, so BM25 ranks chunks by how many — and how rare — the matching words are.
@@ -200,7 +200,7 @@ Search can be restricted to a specific file by passing a `file_filter` string. I
 
 For each search call, the pipeline runs in this order:
 
-1. **Embed the query** using OpenAI.
+1. **Embed the query** with the same model as the notes.
 2. **Vector search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 3. **Keyword search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 4. **Merge + file filter** — combine and score using weighted blend, keeping only the filtered file if requested.
@@ -214,11 +214,11 @@ For each search call, the pipeline runs in this order:
 
 ### Embedding Cache
 
-Embeddings are expensive — each one requires an OpenAI API call. To avoid redundant calls, every chunk's text is hashed (SHA-256) before embedding. The hash and resulting embedding are stored in an `embedding_cache` table.
+Embeddings are expensive — each one requires an OpenAI API call or a run of the local model. To avoid redundant work, every chunk's text is hashed (SHA-256) before embedding. The hash and resulting embedding are stored in an `embedding_cache` table.
 
-When a file is re-indexed (for example, after appending a new entry), only the chunks whose content hash isn't already cached need to be sent to OpenAI. Unchanged chunks get their embeddings from the local cache instantly.
+When a file is re-indexed (for example, after appending a new entry), only the chunks whose content hash isn't already cached need to be embedded. Unchanged chunks get their embeddings from the local cache instantly.
 
-The cache is also model-aware — if you switch embedding models, cached embeddings from the old model are ignored and new ones are generated.
+The cache is also model-aware — if you switch embedding models, cached embeddings from the old model are ignored and new ones are generated. The index records which model its embeddings came from (`index_meta`). After a switch between OpenAI and local models the old embeddings are dropped, since vectors of different models can't be compared, and the next sync embeds every note, photo and PDF again. Until then search goes by keywords.
 
 ### Vector Search Matrix Cache
 
@@ -287,7 +287,7 @@ All memory-related settings live in `MemclawConfig` (`memclaw/config.py`), most 
 | Setting | Default | What it controls |
 |---------|---------|-----------------|
 | `memory_dir` | `~/.memclaw` | Root directory for all storage |
-| `memory.embedding_model` | `text-embedding-3-small` | OpenAI model for embeddings |
+| `memory.embedding_model` | `text-embedding-3-small` | OpenAI model for embeddings (not used with local models) |
 | `memory.chunk_target_words` | `300` | Target size for text chunks |
 | `memory.chunk_overlap_words` | `60` | Overlap between adjacent chunks |
 | `memory.vector_weight` | `0.7` | Weight for vector search in hybrid merge |

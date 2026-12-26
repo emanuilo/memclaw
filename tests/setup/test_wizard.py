@@ -42,7 +42,8 @@ class TestQuestions:
 def wizard(tmp_path: Path, monkeypatch):
     """Run `run_setup` with every prompt mocked and ~/.memclaw/.env in tmp_path.
 
-    Returns a function(answers, platform, existing="") -> (env file text, prompts).
+    Returns a function(answers, platform, existing="", search_voice="openai")
+    -> (env file text, prompts).
     """
     env_file = tmp_path / ".env"
     monkeypatch.setattr("memclaw.config.ENV_FILE", env_file)
@@ -50,7 +51,7 @@ def wizard(tmp_path: Path, monkeypatch):
         monkeypatch.delenv(s.env, raising=False)
     config = MemclawConfig(memory_dir=tmp_path / "m")
 
-    def _run(answers: list[str], platform: str, existing: str = ""):
+    def _run(answers: list[str], platform: str, existing: str = "", search_voice: str = "openai"):
         if existing:
             env_file.write_text(existing)
         prompts: list[str] = []
@@ -62,9 +63,10 @@ def wizard(tmp_path: Path, monkeypatch):
         backend = ({"CLAUDE_CODE_OAUTH_TOKEN": "oat-token"}, ["ANTHROPIC_API_KEY"])
         with patch.object(setup, "_select_backend", return_value="claude"), \
                 patch("memclaw.backends.ClaudeAgentBackend.wizard_setup", return_value=backend), \
+                patch.object(setup, "_select_search_voice", return_value=search_voice), \
                 patch.object(setup, "_select_platform", return_value=platform), \
                 patch.object(setup, "masked_input", side_effect=_answer), \
-                patch.object(setup, "check_openai"):
+                patch.object(setup, "check_after_setup"):
             setup.run_setup(config)
         return env_file.read_text(), prompts
 
@@ -84,7 +86,7 @@ class TestRunSetup:
         ]
         assert text == (
             "AGENT_BACKEND=claude\nCLAUDE_CODE_OAUTH_TOKEN=oat-token\n"
-            "OPENAI_API_KEY=sk-openai-1234\nMEMCLAW_PLATFORM=slack\n"
+            "SEARCH_VOICE_BACKEND=openai\nOPENAI_API_KEY=sk-openai-1234\nMEMCLAW_PLATFORM=slack\n"
             "SLACK_BOT_TOKEN=xoxb-1\nSLACK_APP_TOKEN=xapp-1\nSLACK_ALLOWED_USERS=U1\n"
         )
         assert os.environ["SLACK_BOT_TOKEN"] == "xoxb-1"  # synced for the config made next
@@ -96,9 +98,20 @@ class TestRunSetup:
         assert prompts == ["OpenAI API key (for embeddings + voice transcription) [sk-o...1234]"]
         assert text == (
             "OPENAI_API_KEY=sk-openai-1234\nTELEGRAM_BOT_TOKEN=123:abc\nALLOWED_USER_IDS=42\n"
-            "AGENT_BACKEND=claude\nCLAUDE_CODE_OAUTH_TOKEN=oat-token\nMEMCLAW_PLATFORM=whatsapp\n"
+            "AGENT_BACKEND=claude\nCLAUDE_CODE_OAUTH_TOKEN=oat-token\n"
+            "SEARCH_VOICE_BACKEND=openai\nMEMCLAW_PLATFORM=whatsapp\n"
         )
         assert "ANTHROPIC_API_KEY" not in os.environ  # dropped by the backend
+
+    def test_local_models_need_no_openai_key(self, wizard):
+        text, prompts = wizard([], "terminal", search_voice="local")
+        assert prompts == []
+        assert "SEARCH_VOICE_BACKEND=local\n" in text and "OPENAI_API_KEY" not in text
+
+    def test_a_saved_openai_key_is_kept_for_switching_back(self, wizard):
+        text, prompts = wizard([], "terminal", "OPENAI_API_KEY=sk-openai-1234\n", search_voice="local")
+        assert prompts == []
+        assert "OPENAI_API_KEY=sk-openai-1234\n" in text
 
     def test_a_missing_required_answer_stops_before_saving(self, wizard, tmp_path: Path):
         with pytest.raises(SystemExit):
@@ -107,6 +120,19 @@ class TestRunSetup:
 
 
 class TestSetupPickers:
+    def test_search_voice_defaults_to_openai_then_to_the_saved_one(self):
+        for saved, default in (({}, "1"), ({"SEARCH_VOICE_BACKEND": "local"}, "2")):
+            with patch("memclaw.terminal_input.Prompt.ask", return_value=default) as ask:
+                chosen = setup._select_search_voice(saved)
+            assert ask.call_args.kwargs["default"] == default
+            assert chosen == saved.get("SEARCH_VOICE_BACKEND", "openai")
+
+    def test_search_voice_is_not_asked_where_local_models_cannot_run(self, monkeypatch):
+        monkeypatch.setattr(setup, "is_supported", lambda: False)
+        with patch("memclaw.terminal_input.Prompt.ask") as ask:
+            assert setup._select_search_voice({"SEARCH_VOICE_BACKEND": "local"}) == "openai"
+        ask.assert_not_called()
+
     def test_platform_defaults_to_the_saved_one(self):
         with patch("memclaw.terminal_input.Prompt.ask", return_value="3") as ask:
             platform = setup._select_platform({"MEMCLAW_PLATFORM": "whatsapp"})

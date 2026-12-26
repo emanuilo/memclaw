@@ -17,8 +17,9 @@ from ..config import (
     write_env_file,
 )
 from ..bot import PLATFORMS as CHAT_PLATFORMS
+from ..local_models import DOWNLOAD_SIZE, is_supported
 from ..terminal_input import choose, masked_input
-from .doctor import check_openai
+from .doctor import check_after_setup
 
 console = Console()
 
@@ -133,6 +134,30 @@ def _select_backend(existing: dict[str, str]) -> str:
     return backends[index].name
 
 
+# Where memory search and voice transcription run: (SEARCH_VOICE_BACKEND, label).
+SEARCH_VOICE: list[tuple[str, str]] = [
+    ("openai", "OpenAI (needs an API key)"),
+    ("local", f"On this computer (no OpenAI key, downloads about {DOWNLOAD_SIZE} once)"),
+]
+
+
+def _select_search_voice(existing: dict[str, str]) -> str:
+    """Pick what runs memory search and voice transcription. Not asked where
+    local models can't run."""
+    if not is_supported():
+        return "openai"
+    current = existing.get("SEARCH_VOICE_BACKEND", "")
+    default = next((i for i, (name, _) in enumerate(SEARCH_VOICE) if name == current), 0)
+    index = choose(
+        console,
+        title="Where should memory search and voice transcription run?",
+        rows=[label for _, label in SEARCH_VOICE],
+        default=default,
+        separator="\n\n",
+    )
+    return SEARCH_VOICE[index][0]
+
+
 def _mask(value: str) -> str:
     """Return a masked version of a secret for display."""
     if not value or len(value) < 8:
@@ -163,13 +188,17 @@ def run_setup(config: MemclawConfig, *, reconfigure: bool = False) -> None:
     # preserved and remain available if they switch back later.
     values: dict[str, str] = dict(existing)
 
-    # The order is: backend + its credentials -> OpenAI key -> platform -> its keys.
+    # The order is: backend + its credentials -> search and voice (+ the OpenAI
+    # key, if OpenAI runs them) -> platform -> its keys.
     drop_keys = _setup_backend(config, existing, values)
-    _ask(questions(), existing, values)
+    search_voice = _select_search_voice(existing)
+    values["SEARCH_VOICE_BACKEND"] = search_voice
+    always = [s for s in questions() if s.group != "openai" or search_voice == "openai"]
+    _ask(always, existing, values)
     platform = _select_platform(existing)
     values["MEMCLAW_PLATFORM"] = platform
     _ask(questions(platform), existing, values)
-    _require_answers(questions() + questions(platform), values)
+    _require_answers(always + questions(platform), values)
 
     write_env_file(values)
     # Sync the current process env with the freshly-written .env. Without this,
@@ -178,7 +207,7 @@ def run_setup(config: MemclawConfig, *, reconfigure: bool = False) -> None:
     set_environment(values, drop_keys)
     console.print(f"\n[green]Config saved to {ENV_FILE}[/green]")
 
-    check_openai(values.get("OPENAI_API_KEY"), console)
+    check_after_setup(MemclawConfig(memory_dir=config.memory_dir), console)
 
 
 def _print_intro(*, reconfigure: bool) -> None:
