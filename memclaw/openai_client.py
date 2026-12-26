@@ -15,6 +15,7 @@ work.
 from __future__ import annotations
 
 import struct
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -26,10 +27,16 @@ WHISPER_MODEL = "whisper-1"
 
 # Texts to embed in one request: OpenAI limits a request's texts and tokens.
 EMBEDDING_BATCH = 32
+# How long a refused text isn't sent again; it may have been a passing problem.
+REFUSAL_PAUSE_S = 3600
 
 
 class TextRefusedError(Exception):
     """OpenAI answered 400: most likely it won't embed these texts at all."""
+
+
+class EmbeddingUnavailableError(Exception):
+    """OpenAI refuses any text at the moment, e.g. at a billing limit."""
 
 
 class OpenAIClient:
@@ -71,32 +78,63 @@ class OpenAIClient:
         await self._sdk.close()
 
 
-async def embed_in_parts(
-    client: OpenAIClient, texts: list[str], refusals: list[TextRefusedError], *, model: str,
-) -> AsyncIterator[list[tuple[int, list[float]]]]:
-    """Embed any number of texts: after each request, the vectors it gave with
-    their text's position. In parts, as a long note may be over the limit of
-    one request, and a caller that is stopped has the parts so far. Refused
-    texts are left out, with the reason added to *refusals*. Raises it if
-    OpenAI refuses any text at the moment."""
-    for start in range(0, len(texts), EMBEDDING_BATCH):
-        parts = [range(start, min(start + EMBEDDING_BATCH, len(texts)))]
-        probed = False
-        while parts:
-            part = parts.pop(0)
-            try:
-                vectors = await client.embed([texts[i] for i in part], model=model)
-            except TextRefusedError as exc:
-                if not probed:
-                    await client.embed(["test"], model=model)
-                    probed = True
-                if len(part) == 1:
-                    refusals.append(exc)
-                else:  # find the texts at fault
-                    half = len(part) // 2
-                    parts[:0] = [part[:half], part[half:]]
-                continue
+class PartwiseEmbedder:
+    """Embeds any number of texts, and remembers which ones OpenAI refuses:
+    those aren't sent again for `REFUSAL_PAUSE_S`."""
+
+    def __init__(self) -> None:
+        self._refused: dict[str, tuple[float, str]] = {}  # when and why, by text
+
+    async def embed(
+        self, client: OpenAIClient, texts: list[str], *, model: str,
+    ) -> AsyncIterator[list[tuple[int, list[float]]]]:
+        """After each request, the vectors it gave with their text's position.
+        In parts, as a long note may be over the limit of one request, and a
+        caller that is stopped has the parts so far.
+
+        Raises TextRefusedError at the end if any text was refused, and
+        EmbeddingUnavailableError at once if OpenAI refuses any text."""
+        wanted = [i for i, text in enumerate(texts) if not self._is_paused(text)]
+        for start in range(0, len(wanted), EMBEDDING_BATCH):
+            async for accepted in self._embed_part(client, texts, wanted[start:start + EMBEDDING_BATCH], model):
+                yield accepted
+        for text in texts:
+            if text in self._refused:
+                raise TextRefusedError(self._refused[text][1])
+
+    async def _embed_part(
+        self, client: OpenAIClient, texts: list[str], part: list[int], model: str, *, probed: bool = False,
+    ) -> AsyncIterator[list[tuple[int, list[float]]]]:
+        """One request, or if it's refused, one for each half, down to the
+        texts at fault."""
+        try:
+            vectors = await client.embed([texts[i] for i in part], model=model)
+        except TextRefusedError as exc:
+            reason = str(exc)
+        else:
+            for i in part:
+                self._refused.pop(texts[i], None)
             yield list(zip(part, vectors))
+            return
+        if not probed:
+            await _check_not_all_refused(client, model)
+        if len(part) == 1:
+            self._refused[texts[part[0]]] = (time.monotonic(), reason)
+            return
+        half = len(part) // 2
+        for side in (part[:half], part[half:]):
+            async for accepted in self._embed_part(client, texts, side, model, probed=True):
+                yield accepted
+
+    def _is_paused(self, text: str) -> bool:
+        return text in self._refused and time.monotonic() - self._refused[text][0] < REFUSAL_PAUSE_S
+
+
+async def _check_not_all_refused(client: OpenAIClient, model: str) -> None:
+    try:
+        await client.embed(["test"], model=model)
+    except TextRefusedError as exc:
+        raise EmbeddingUnavailableError(str(exc)) from exc
 
 
 # ── The `memclaw doctor` probe ───────────────────────────────────────

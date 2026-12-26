@@ -1,6 +1,7 @@
 """Tests for MemoryIndex — particularly the embedding cache (spec #6)."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import multiprocessing
 import os
@@ -13,7 +14,7 @@ import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import MemoryIndex, PdfMeta
-from memclaw.openai_client import TextRefusedError
+from memclaw.openai_client import EmbeddingUnavailableError, TextRefusedError
 
 
 @pytest.fixture
@@ -252,9 +253,42 @@ class TestIndexScope:
             if len(calls) > accepted:
                 raise TextRefusedError("billing limit")
             return await embed(texts, model=model)
-        with patch.object(idx.openai, "embed", _embed), pytest.raises(TextRefusedError):
+        with patch.object(idx.openai, "embed", _embed), pytest.raises(EmbeddingUnavailableError):
             await idx.get_embeddings([f"part {i}" for i in range(320)])
         assert len(calls) == accepted + 2
+
+    @pytest.mark.asyncio
+    async def test_a_stopped_search_for_refused_texts_goes_on_from_there(self, idx: MemoryIndex):
+        embed, asked = idx.openai.embed, []
+
+        async def _embed(texts, *, model):
+            asked.append(texts)
+            if len(asked) == 20:
+                raise asyncio.CancelledError
+            if texts != ["test"]:
+                raise TextRefusedError("too long")
+            return await embed(texts, model=model)
+        texts = [f"part {i}" for i in range(32)]
+        with patch.object(idx.openai, "embed", _embed):
+            with pytest.raises(asyncio.CancelledError):
+                await idx.get_embeddings(texts)
+            for _ in range(2):
+                with pytest.raises(TextRefusedError):
+                    await idx.get_embeddings(texts)
+        alone = [t[0] for t in asked if len(t) == 1 and t != ["test"]]
+        assert sorted(set(alone)) == sorted(texts)
+        assert len(alone) <= len(texts) + 1  # the one that was stopped
+
+    @pytest.mark.asyncio
+    async def test_notes_arent_blamed_when_openai_refuses_everything(self, cfg: MemclawConfig, idx: MemoryIndex):
+        for name in ("a", "b"):
+            (cfg.memory_dir / f"{name}.md").write_text(f"- note {name}")
+        refuse = AsyncMock(side_effect=TextRefusedError("billing limit"))
+        with patch.object(idx.openai, "embed", refuse), pytest.raises(EmbeddingUnavailableError):
+            await idx.sync()
+        assert refuse.await_count == 2 and not idx.skipped
+        assert await idx.sync()
+        assert not idx._files_without_embeddings()
 
     @pytest.mark.asyncio
     async def test_a_long_note_is_embedded_in_parts_that_are_kept(self, idx: MemoryIndex):

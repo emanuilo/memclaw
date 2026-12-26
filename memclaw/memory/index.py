@@ -12,7 +12,7 @@ from .chunking import Chunk, chunk_text
 from .lock import file_lock
 from .media import MediaStore
 from ..config import INTERNAL_DIRS, MemclawConfig
-from ..openai_client import OpenAIClient, TextRefusedError, embed_in_parts
+from ..openai_client import REFUSAL_PAUSE_S, OpenAIClient, PartwiseEmbedder, TextRefusedError
 
 
 def _create_schema(db: sqlite3.Connection) -> None:
@@ -151,9 +151,6 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
-_REFUSAL_PAUSE_S = 3600
-
-
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -171,8 +168,9 @@ class MemoryIndex:
         # What the last sync couldn't index, or only for keyword search: the
         # reason by file.
         self.skipped: dict[str, str] = {}
-        # Refused files: their modified time, when it was, and the reason. Not
-        # asked again for a while; it may have been a passing problem.
+        self._embedder = PartwiseEmbedder()
+        # Files with refused texts, not read again for a while: their modified
+        # time, when it was, and the reason.
         self._refused: dict[str, tuple[float, float, str]] = {}
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
@@ -217,9 +215,8 @@ class MemoryIndex:
 
         # Fetch embeddings for uncached texts only
         if uncached_indices:
-            refusals: list[TextRefusedError] = []
             uncached_texts = [texts[i] for i in uncached_indices]
-            async for part in embed_in_parts(self.openai, uncached_texts, refusals, model=model):
+            async for part in self._embedder.embed(self.openai, uncached_texts, model=model):
                 for position, vector in part:
                     idx = uncached_indices[position]
                     found[idx] = np.array(vector, dtype=np.float32)
@@ -228,8 +225,6 @@ class MemoryIndex:
                         (hashes[idx], self.serialize_embedding(found[idx]), model),
                     )
                 self.db.commit()
-            if refusals:
-                raise refusals[0]
 
         return [found[i] for i in range(len(texts))]
 
@@ -355,7 +350,7 @@ class MemoryIndex:
         try:
             mtime = file_path.stat().st_mtime
             refused_mtime, since, reason = self._refused.get(path_str, (None, 0.0, ""))
-            if embed and refused_mtime == mtime and time.monotonic() - since < _REFUSAL_PAUSE_S:
+            if embed and refused_mtime == mtime and time.monotonic() - since < REFUSAL_PAUSE_S:
                 self.skipped[path_str] = reason
                 return False
             await self.index_file(file_path, embed=embed)
