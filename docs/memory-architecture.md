@@ -105,7 +105,7 @@ Details — credentials, document numbers, instructions, receipts — stay in th
 The agent — not the chat platform's code, not a pre-processing step — decides what to save. When you send a text message, voice note, photo, or link, the raw content is passed to the agent with a note saying it hasn't been saved yet (the same prompt on every platform: `memclaw/bot/inbound.py`). The agent reads it and decides:
 
 - **Save it** if the content is useful (a fact, a note, a decision).
-- **Rephrase it** if the verbatim text is messy but the information matters.
+- **Rephrase it** if the verbatim text is messy but the information matters. The note keeps the reasons given, the names, and what each shared photo shows, so it can answer a question later without the original message; small talk and repetition go. A PDF or a link summary is saved as its key points instead.
 - **Skip it** if it's trivial ("hey", "ok", "thanks").
 
 Everything goes to today's daily file — durable facts like your name, preferences or major decisions included. They reach MEMORY.md at the next consolidation, after the day is over; until then they're in today's notes, indexed right away, so search (and the per-message context) finds them.
@@ -251,7 +251,7 @@ Memclaw can also store and retrieve images sent through Telegram, WhatsApp or Sl
 
 ### Saving
 
-When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, and saves (`image_save`):
+When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, with the names and the reason you gave in the caption, and saves (`image_save`):
 
 1. The description as a text entry in the daily file.
 2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `media` table (named `platform_images` before PDFs were kept there; it is renamed in place on startup).
@@ -310,7 +310,7 @@ The end-to-end suite in `tests/e2e/` exercises the real stack — OpenAI embeddi
 MEMCLAW_E2E=1 pytest tests/e2e -v
 ```
 
-It covers retrieval (recall on a seeded vault, keyword search on natural-language questions and identifiers, index freshness after rewrites, what gets indexed, image scoping, file guardrails) and the agent (save then recall after `/new`, a durable fact reaching MEMORY.md through the next day's consolidation, resuming after a restart, saved instructions, an OpenAI outage, consolidation with a concurrent save, the consolidation prompt's promises — details referenced not copied, every reference resolving, a value with no note behind it kept, corrections applied, facts kept with the right person, links, expired one-offs and assistant instructions left out — and the agent following a reference to answer with an exact value when search is down). `MEMCLAW_E2E_MODEL` picks the Claude model and `MEMCLAW_E2E_CONSOLIDATION_MODEL` the consolidation model (both default to `claude-haiku-5-5`; production consolidation uses Opus 5.5).
+It covers retrieval (recall on a seeded vault, keyword search on natural-language questions and identifiers, index freshness after rewrites, what gets indexed, image scoping, file guardrails) and the agent (save then recall after `/new`, notes that keep reasons, names and shared photos, a durable fact reaching MEMORY.md through the next day's consolidation, resuming after a restart, saved instructions, an OpenAI outage, consolidation with a concurrent save, the consolidation prompt's promises — details referenced not copied, every reference resolving, a value with no note behind it kept, corrections applied, facts kept with the right person, links, expired one-offs and assistant instructions left out — and the agent following a reference to answer with an exact value when search is down). `MEMCLAW_E2E_MODEL` picks the Claude model and `MEMCLAW_E2E_CONSOLIDATION_MODEL` the consolidation model (both default to `claude-haiku-5-5`; production consolidation uses Opus 5.5).
 
 ---
 

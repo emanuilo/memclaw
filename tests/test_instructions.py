@@ -231,6 +231,12 @@ class TestMemclawRules:
                        "MEMORY.md", "file_write", "update_instructions"):
             assert needle in prompt, needle
 
+    def test_rules_say_what_a_note_must_keep(self):
+        rules = build_system_prompt("x", "y").split("## Storage guidelines")[1].split("\n## ")[0]
+        for needle in ("why, not only what", "names as given", "each photo", "never make up"):
+            assert needle in rules, needle
+        assert "For a PDF or a link summary, extract the key points" in rules
+
     def test_default_agents_md_names_no_tools(self, cfg: MemclawConfig):
         text = cfg.agent_file.read_text()
         assert "User instructions" in text
