@@ -69,7 +69,7 @@ Most "AI memory" either stuffs everything into the prompt or retrieves a few sni
 </p>
 
 1. **Everything lands in a daily note.** Daily notes are append-only and never deleted — they are the complete record.
-2. **Every message is searched against your memories.** The top matches ride along with the message, so the agent usually knows the answer before it calls a tool. Search blends embeddings (70%) with BM25 keywords (30%), favors recent notes (30-day half-life) and drops near-duplicates.
+2. **Every message is searched against your memories.** The top matches ride along with the message, so the agent usually knows the answer before it calls a tool. Search blends embeddings (70%) with BM25 keywords (30%), favors recent notes (an old note still keeps at least half its score) and drops near-duplicates.
 3. **Once a day is over, it's distilled into `MEMORY.md`:** a short profile of you (people, work, health, plans, open threads) plus an **index** that points into the notes — `- Car insurance policy and claim number → memory/2026-05-12.md`. Every reference is checked against the files before saving, and the previous version is kept in `.history/`.
 4. **`MEMORY.md` is in every conversation; the details aren't.** Ask for your policy number and the agent follows the reference and reads the note. Secrets and document numbers stay out of the prompt until you ask for them.
 

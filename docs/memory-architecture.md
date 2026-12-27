@@ -164,15 +164,22 @@ Both score lists are normalized to 0–1 (vector scores min-max over the candida
 
 ### Temporal Decay
 
-After merging, scores are adjusted based on age. Recent memories score higher than old ones using exponential decay:
+After merging, scores are adjusted based on age. Recent memories score higher than old ones, but age never takes away more than half of a score:
+
+```
+score = score * (0.5 + 0.5 * 0.5^(age_in_days / decay_half_life_days))
+```
 
 | Age | Score retained |
 |-----|---------------|
 | Today | 100% |
-| 1 week | ~85% |
-| 30 days (1 half-life) | ~50% |
-| 60 days | ~25% |
-| 90 days | ~12.5% |
+| 1 week | ~93% |
+| 30 days (1 half-life) | 75% |
+| 60 days | 62.5% |
+| 90 days | ~56% |
+| 1 year and older | ~50% |
+
+The 50% floor keeps old notes findable: an old note that matches well beats a recent one that barely matches. Between two notes that match equally well, the newer one ranks first at any age.
 
 **Exemptions:** MEMORY.md is evergreen — its content never decays, because it's curated permanent knowledge. Any file that doesn't have a date in its name is also exempt.
 
@@ -204,7 +211,7 @@ For each search call, the pipeline runs in this order:
 2. **Vector search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 3. **Keyword search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 4. **Merge + file filter** — combine and score using weighted blend, keeping only the filtered file if requested.
-5. **Temporal decay** — reduce scores for older daily files.
+5. **Temporal decay** — reduce scores for older daily files, by at most half.
 6. **MMR deduplication** — greedily select diverse top-k results.
 7. **Return** the final limited result set.
 
@@ -292,7 +299,7 @@ All memory-related settings live in `MemclawConfig` (`memclaw/config.py`), most 
 | `memory.chunk_overlap_words` | `60` | Overlap between adjacent chunks |
 | `memory.vector_weight` | `0.7` | Weight for vector search in hybrid merge |
 | `memory.text_weight` | `0.3` | Weight for keyword search in hybrid merge |
-| `memory.decay_half_life_days` | `30` | Days until a daily memory's score halves (0 = disabled) |
+| `memory.decay_half_life_days` | `30` | Days until the part of a daily memory's score above the 50% floor halves (0 = no decay) |
 | `memory.mmr_lambda` | `0.7` | Relevance vs. diversity trade-off in MMR (1.0 = pure relevance) |
 | `memory.consolidation_threshold` | `1` | Past days with unconsolidated notes before auto-consolidation (1 = after each day) |
 | `claude.consolidation_model` | `claude-opus-5-5` | Claude model for consolidation (`CLAUDE_CONSOLIDATION_MODEL`) |

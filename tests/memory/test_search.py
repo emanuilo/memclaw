@@ -73,19 +73,41 @@ class TestTemporalDecay:
         decayed = hs._apply_decay(results)
         assert decayed[0].score == pytest.approx(1.0, abs=0.01)
 
-    def test_30_day_old_file_half_score(self, hs: HybridSearch):
-        """With default 30-day half-life, a 30-day-old file → ~50% score."""
+    def test_30_day_old_file_loses_half_of_the_decaying_part(self, hs: HybridSearch):
+        """With the default 30-day half-life and the 50% floor, a 30-day-old
+        file → 0.5 + 0.5 * 0.5 = 75% score."""
         old_date = (date.today() - timedelta(days=30)).isoformat()
         results = [_result(file_path=f"memory/{old_date}.md", score=1.0)]
         decayed = hs._apply_decay(results)
-        assert decayed[0].score == pytest.approx(0.5, abs=0.05)
+        assert decayed[0].score == pytest.approx(0.75)
 
-    def test_90_day_old_file_heavy_decay(self, hs: HybridSearch):
-        """90 days = 3 half-lives → ~12.5% score."""
+    def test_90_day_old_file_nears_the_floor(self, hs: HybridSearch):
+        """90 days = 3 half-lives → 0.5 + 0.5 * 0.125 = 56.25% score."""
         old_date = (date.today() - timedelta(days=90)).isoformat()
         results = [_result(file_path=f"memory/{old_date}.md", score=1.0)]
         decayed = hs._apply_decay(results)
-        assert decayed[0].score == pytest.approx(0.125, abs=0.02)
+        assert decayed[0].score == pytest.approx(0.5625)
+
+    @pytest.mark.parametrize("half_life", [1, 30])
+    def test_never_below_half_the_score(self, cfg: MemclawConfig, hs: HybridSearch, half_life: int):
+        cfg.memory.decay_half_life_days = half_life
+        decayed = hs._apply_decay([_result(file_path="memory/1990-01-01.md", score=0.8)])
+        assert decayed[0].score == pytest.approx(0.4)
+        assert decayed[0].score >= 0.4
+
+    def test_newer_still_ranks_higher_among_old_files(self, hs: HybridSearch):
+        """The floor doesn't tie old memories: 90 days beats 180 beats 360."""
+        paths = [f"memory/{(date.today() - timedelta(days=d)).isoformat()}.md" for d in (360, 90, 180)]
+        decayed = hs._apply_decay([_result(file_path=p) for p in paths])
+        assert [r.file_path for r in decayed] == [paths[1], paths[2], paths[0]]
+
+    def test_old_strong_match_beats_recent_weak_one(self, hs: HybridSearch):
+        today_str = date.today().isoformat()
+        results = [
+            _result(file_path=f"memory/{today_str}.md", score=0.4),
+            _result(file_path="memory/2020-01-01.md", score=0.9),
+        ]
+        assert hs._apply_decay(results)[0].file_path == "memory/2020-01-01.md"
 
     def test_decay_disabled_when_zero(self, cfg: MemclawConfig, idx: MemoryIndex):
         """When decay_half_life_days=0, no decay is applied."""

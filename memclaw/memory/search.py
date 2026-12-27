@@ -25,6 +25,9 @@ very was we were what when where which while who whom why will with would you
 your yours
 """.split())
 
+# The share of its score a memory keeps however old it is.
+_DECAY_FLOOR = 0.5
+
 
 @dataclass
 class SearchResult:
@@ -202,9 +205,13 @@ class HybridSearch:
     _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\.md$")
 
     def _apply_decay(self, results: list[SearchResult]) -> list[SearchResult]:
-        """Apply exponential time-decay to search scores.
+        """Apply exponential time-decay, down to a floor, to search scores.
 
-        Chunks from files matching ``YYYY-MM-DD.md`` are decayed based on age.
+        Chunks from files matching ``YYYY-MM-DD.md`` are decayed based on age:
+        the part of the score above ``_DECAY_FLOOR`` halves every
+        ``decay_half_life_days``. So an old memory keeps at least that share
+        of its score, and a newer one still ranks above an older one that
+        matches equally well (a hard cut-off would tie all old memories).
         Evergreen files (MEMORY.md or anything not matching the date pattern)
         retain their full score.  If ``decay_half_life_days`` is 0, decay is
         disabled entirely.
@@ -226,7 +233,7 @@ class HybridSearch:
             age_days = (today - file_date).days
             if age_days < 0:
                 age_days = 0
-            result.score *= math.exp(-lam * age_days)
+            result.score *= _DECAY_FLOOR + (1 - _DECAY_FLOOR) * math.exp(-lam * age_days)
 
         # Re-sort after decay
         results.sort(key=lambda r: r.score, reverse=True)
