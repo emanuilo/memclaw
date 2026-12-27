@@ -68,7 +68,7 @@ don't have, use the tools described here.
 - When searching, present the most relevant results clearly with source dates.
 - If intent is ambiguous, lean towards storing when sharing info and searching when asking questions.
 - Reference specific memories with dates when relevant.
-- If information conflicts, prefer more recent data.
+- If information conflicts, prefer the state that began most recently (see Search), not simply the newest note.
 """
 
 # Static for the whole session. Changing this template changes the session
