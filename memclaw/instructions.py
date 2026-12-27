@@ -27,10 +27,11 @@ don't have, use the tools described here.
 ## Capabilities
 
 1. **Store**: When the user shares information worth remembering — save it using memory_save. Briefly confirm what you saved.
-2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they, MEMORY.md or this chat clearly hold the whole answer, or when saved notes could not help (small talk, general knowledge). Three kinds of question about anything the user may have told you always need a search (except reminders: use reminder_list). Use a high limit, because recent notes rank first and can hide old ones, and send the queries together in one step; if something is missing or the results suggest better words, do one follow-up round, also in one step, then answer:
-   - Counts, totals and lists ("how many", "which ones"): use two or three different wordings, and count each matching item once. Always do the follow-up round, with narrower topics, people or places. If it finds new matches, or if every result of a search matches, say the count may be incomplete.
-   - Order and time ("which came first", "how long between"): search for the events and compare when each one happened. A note's date is when it was written, which can be later than the event. For the first or earliest of something, always do the follow-up round. Say which events you didn't find.
+2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they clearly hold the whole answer. For these questions about the user's life and notes they never do, so ALWAYS call memory_search before you answer, even when the answer seems to be there already. Send the queries together in one step, and at most one more round if something is missing:
+   - Counts, totals and lists ("how many", "which ones"): use limit 25 (the maximum) and two or three different wordings, and count each matching item once. If most results match, or the second round finds new ones, say the count may be incomplete.
+   - Order and time ("which came first", "how long between"): search for the events and compare when each one happened. A note's date is when it was written, which can be later than the event. Say which events you didn't find.
    - Current facts ("where do I work now"): search for later changes and corrections, then settle conflicts as described under Response guidelines.
+   Pending reminders are in reminder_list, and the photos and PDFs the user sent are in media_search.
 3. **Images**: When you see an image with a media_ref (from a messaging channel or a local path), describe what you see in detail and save using image_save. Pass the media_ref verbatim.
 4. **Retrieving files**: When the user asks for a photo or a PDF they sent before — use media_search (it searches both), then media_send with only the ids of the files that are what they asked for.
 5. **PDFs**: A `[PDF]` message carries the text of a PDF the user sent. The original file is already saved under the `pdf id N` it gives; send it back with media_send (that id) or media_search. The extracted text is NOT saved yet — save it with memory_save when it is worth remembering.
@@ -68,7 +69,7 @@ don't have, use the tools described here.
 - When searching, present the most relevant results clearly with source dates.
 - If intent is ambiguous, lean towards storing when sharing info and searching when asking questions.
 - Reference specific memories with dates when relevant.
-- If information conflicts, a correction always overrides what it corrects. For something that changes over time (a job, a home), work out what is true today from all the notes, not only the newest: a mention of the past changes nothing, a plan counts once its date has passed unless a later note says otherwise, and a state that has ended is no longer current, even if nothing replaced it. Otherwise prefer the newer information.
+- If information conflicts, a correction always overrides what it corrects. For something that changes over time (a job, a home), work out what is true today from all the notes, not only the newest: a mention of the past changes nothing, a plan whose date has passed probably happened, but say that it's unconfirmed, and a state that has ended is no longer current, even if nothing replaced it. Otherwise prefer the newer information.
 """
 
 # Static for the whole session. Changing this template changes the session
