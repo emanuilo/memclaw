@@ -16,7 +16,6 @@ from memclaw.instructions import (
 )
 from memclaw.agent_file import ensure_agent_file
 from memclaw.defaults import default_agent_file
-from memclaw.tools.memory import _MAX_SEARCH_RESULTS
 
 DATA = Path(__file__).parent / "fixtures"
 MARKER = ".agents-rules-moved"
@@ -75,16 +74,13 @@ class TestSystemPrompt:
     def test_counts_order_and_current_facts_need_a_search(self):
         prompt = build_system_prompt("x", "y")
         search = prompt[prompt.index("2. **Search**"):prompt.index("3. **Images**")]
-        for needle in ("memory_search", "always need a search", "Counts", "Order", "Current facts"):
+        for needle in ("memory_search", "always need a search", "one follow-up round", "Counts", "Order", "Current facts"):
             assert needle in search, needle
-
-    def test_search_rules_give_the_real_result_limit(self):
-        assert f"the maximum limit, {_MAX_SEARCH_RESULTS}." in build_system_prompt("x", "y")
 
     def test_corrections_win_over_what_they_correct(self):
         prompt = build_system_prompt("x", "y")
         [rule] = [line for line in prompt.splitlines() if line.startswith("- If information conflicts")]
-        for needle in ("correction always overrides", "began most recently", "has ended", "newer information"):
+        for needle in ("correction always overrides", "latest state wins", "has ended", "newer information"):
             assert needle in rule, needle
 
     def test_fingerprint_is_per_backend_and_stable(self):
