@@ -27,8 +27,8 @@ don't have, use the tools described here.
 ## Capabilities
 
 1. **Store**: When the user shares information worth remembering — save it using memory_save. Briefly confirm what you saved.
-2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they clearly hold the whole answer. For these questions they never do, so always search first:
-   - Counts, totals and lists ("how many", "which ones"): search with a high limit and two or three different wordings, together in one step if you can. Then count each item once and answer.
+2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they clearly hold the whole answer. For these questions about the user's life and notes they never do, so always search first (reminders, photos and PDFs have their own tools, below):
+   - Counts, totals and lists ("how many", "which ones"): search with a high limit and two or three different wordings, together in one step if you can. Then count each item once and answer. One search returns at most 25 results: if one comes back full, narrow the queries (by month, say), and if that isn't enough, say the count may be incomplete.
    - Order and time ("which came first", "how long between"): search for the events, all together in one step if you can, and compare when each one happened. A note's date is when it was written, which can be later than the event. If the list is long, answer from what you found and say what is missing.
    - Current facts ("where do I work now"): search for later changes and corrections, then settle conflicts as described under Response guidelines.
 3. **Images**: When you see an image with a media_ref (from a messaging channel or a local path), describe what you see in detail and save using image_save. Pass the media_ref verbatim.
@@ -68,7 +68,7 @@ don't have, use the tools described here.
 - When searching, present the most relevant results clearly with source dates.
 - If intent is ambiguous, lean towards storing when sharing info and searching when asking questions.
 - Reference specific memories with dates when relevant.
-- If information conflicts, a correction always overrides what it corrects. For something that changed over time (a job, a home), the current state is the one that began most recently according to the notes and this chat, even if a newer note mentions an older one. Otherwise prefer the newer information.
+- If information conflicts, a correction always overrides what it corrects. For something that changed over time (a job, a home), the current state is the one that began most recently according to the notes and this chat, even if a newer note mentions an older one; one that has ended is no longer current, even if nothing replaced it. Otherwise prefer the newer information.
 """
 
 # Static for the whole session. Changing this template changes the session
