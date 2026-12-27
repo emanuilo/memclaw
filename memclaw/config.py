@@ -27,11 +27,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from .agent_file import ensure_agent_file
 
 ENV_FILE = Path.home() / ".memclaw" / ".env"
+
+# Folders in the memory dir that hold a chat app's own data (the WhatsApp
+# pairing session, downloaded media), not notes.
+INTERNAL_DIRS = frozenset({"whatsapp", "slack"})
 
 # Neither file overrides a variable already set in the environment.
 load_dotenv()
@@ -183,11 +187,20 @@ class SlackSettings(Settings):
         return _split(self.allowed_users)
 
 
+# Also set by whoever uses the coding-tool plugin with another vault: its
+# commands take no `--memory-dir`.
+_MEMORY_DIR = Setting("MEMCLAW_MEMORY_DIR", parse=Path)
+
+
+def _default_memory_dir() -> Path:
+    return Path(os.environ.get(_MEMORY_DIR.env) or Path.home() / ".memclaw")
+
+
 @dataclass
 class MemclawConfig(Settings):
     """Configuration for Memclaw memory assistant."""
 
-    memory_dir: Path = field(default_factory=lambda: Path.home() / ".memclaw")
+    memory_dir: Path = field(default_factory=_default_memory_dir, metadata={"setting": _MEMORY_DIR})
     # Which agent backend to use (see memclaw.backends.REGISTRY). Empty
     # resolves to the default backend at runtime.
     agent_backend: str = setting("AGENT_BACKEND")
@@ -204,7 +217,9 @@ class MemclawConfig(Settings):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.memory_dir = Path(self.memory_dir)
+        # A path from an MCP client's configuration never went through a shell.
+        # Absolute, because we start processes in other folders.
+        self.memory_dir = Path(self.memory_dir).expanduser().absolute()
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         self.memory_subdir.mkdir(exist_ok=True)
         self._init_default_files()
@@ -301,6 +316,47 @@ def process_environment() -> dict[str, str]:
     return dict(os.environ)
 
 
+def saved_values() -> dict[str, str]:
+    """What ~/.memclaw/.env sets, read the way `load_dotenv` does."""
+    return {name: value or "" for name, value in dotenv_values(ENV_FILE).items()}
+
+
+# What consolidation may take from a coding tool's environment: enough to find
+# programs, the user's own logins and the network. Anything else, such as a
+# credential, a cloud account or an API address, may be a project's or an
+# employer's, and the user's notes must not go there.
+_OWN_ENVIRONMENT = frozenset("""
+PATH HOME USER LOGNAME SHELL TERM TMPDIR TMP TEMP LANG LANGUAGE TZ
+CLAUDE_CONFIG_DIR CODEX_HOME DBUS_SESSION_BUS_ADDRESS
+HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR
+SYSTEMROOT COMSPEC PATHEXT USERPROFILE APPDATA LOCALAPPDATA
+""".split())
+_OWN_ENVIRONMENT_PREFIXES = ("LC_", "XDG_", "MEMCLAW_")
+# Where codex may be. A desktop app's PATH lacks these folders.
+_PROGRAM_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.npm-global/bin")
+
+
+def own_environment() -> dict[str, str]:
+    """The environment for work on the user's own login, when a coding tool
+    runs us: `_OWN_ENVIRONMENT` and what ~/.memclaw/.env sets."""
+    env = {
+        name: value for name, value in os.environ.items()
+        if name.upper() in _OWN_ENVIRONMENT or name.upper().startswith(_OWN_ENVIRONMENT_PREFIXES)
+    }
+    folders = [env.get("PATH", os.defpath), *(os.path.expanduser(f) for f in _PROGRAM_FOLDERS)]
+    vault = env.get(_MEMORY_DIR.env)
+    env |= saved_values() | {"PATH": os.pathsep.join(folders)}
+    return env | {_MEMORY_DIR.env: vault} if vault else env
+
+
+def use_own_environment() -> None:
+    """Make `own_environment()` this process's, for all it does and starts."""
+    env = own_environment()
+    os.environ.clear()
+    os.environ.update(env)
+
+
 def set_environment(values: dict[str, str], drop_keys: Iterable[str] = ()) -> None:
     """Set *values* (empty ones skipped) and remove *drop_keys* in this
     process's environment, so a MemclawConfig made afterwards sees them and
@@ -314,8 +370,13 @@ def set_environment(values: dict[str, str], drop_keys: Iterable[str] = ()) -> No
 
 def reload_env_file() -> None:
     """Load ~/.memclaw/.env again, its values winning over the environment
-    (after the setup wizard has just written it)."""
+    (after the setup wizard has just written it). Only the vault stays the one
+    the environment names: it may be there to keep a work tool out of the
+    user's own."""
+    memory_dir = os.environ.get(_MEMORY_DIR.env)
     load_dotenv(ENV_FILE, override=True)
+    if memory_dir:
+        os.environ[_MEMORY_DIR.env] = memory_dir
 
 
 def read_env_file() -> dict[str, str]:
@@ -347,6 +408,9 @@ def update_env_file(values: dict[str, str], drop_keys: list[str] | tuple[str, ..
 
 
 def write_env_file(values: dict[str, str]) -> None:
+    """Write *values*, without the empty ones. One the user left empty in the
+    file stays: it keeps out the variable of the tool that runs us."""
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{k}={v}" for k, v in values.items() if v]
+    before = read_env_file()
+    lines = [f"{k}={v}" for k, v in values.items() if v or before.get(k) == ""]
     ENV_FILE.write_text("\n".join(lines) + "\n")

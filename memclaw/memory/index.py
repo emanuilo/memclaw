@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
 from pathlib import Path
 
 import numpy as np
 from loguru import logger
 
 from .chunking import Chunk, chunk_text
+from .lock import file_lock
 from .media import MediaStore
-from ..config import MemclawConfig
-from ..openai_client import OpenAIClient
+from ..config import INTERNAL_DIRS, MemclawConfig
+from ..openai_client import REFUSAL_PAUSE_S, OpenAIClient, PartwiseEmbedder, TextRefusedError
 
 
 def _create_schema(db: sqlite3.Connection) -> None:
@@ -149,6 +151,10 @@ def _ensure_media_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE media ADD COLUMN content_hash TEXT")
 
 
+def _content_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 class MemoryIndex:
     """SQLite-based index with FTS5 keyword search and numpy vector search.
 
@@ -159,6 +165,13 @@ class MemoryIndex:
     def __init__(self, config: MemclawConfig):
         self.config = config
         self._openai: OpenAIClient | None = None
+        # What the last sync couldn't index, or only for keyword search: the
+        # reason by file.
+        self.skipped: dict[str, str] = {}
+        self._embedder = PartwiseEmbedder()
+        # Files with refused texts, not read again for a while: their modified
+        # time, when it was, and the reason.
+        self._refused: dict[str, tuple[float, float, str]] = {}
         self._init_db()
         # Photos and PDFs kept from chat, in this database's `media` table.
         # Looked up per call, so they always embed the way the index does.
@@ -166,9 +179,12 @@ class MemoryIndex:
 
     def _init_db(self):
         self.db = sqlite3.connect(str(self.config.db_path))
-        self.db.execute("PRAGMA journal_mode=WAL")
-        _create_schema(self.db)
-        self.db.commit()
+        # A coding tool's session start opens a new vault from several
+        # processes at once, and SQLite doesn't queue the switch to WAL.
+        with file_lock(self.config.memory_dir / ".database.lock", wait=True):
+            self.db.execute("PRAGMA journal_mode=WAL")
+            _create_schema(self.db)
+            self.db.commit()
 
     @property
     def openai(self) -> OpenAIClient:
@@ -180,42 +196,49 @@ class MemoryIndex:
     # Embeddings
     # ------------------------------------------------------------------
 
+    @property
+    def can_embed(self) -> bool:
+        """Whether there is a key to make embeddings with. If not, search is
+        by keyword only."""
+        return bool(self.config.openai.api_key)
+
     async def get_embeddings(self, texts: list[str]) -> list[np.ndarray]:
+        """Raises TextRefusedError if OpenAI refuses any of the *texts*, once
+        the others are in the cache."""
         if not texts:
             return []
 
         model = self.config.memory.embedding_model
-
-        # Compute content hashes and check cache
-        hashes = [hashlib.sha256(t.encode()).hexdigest() for t in texts]
-        found: dict[int, np.ndarray] = {}
-        uncached_indices: list[int] = []
-
-        for i, h in enumerate(hashes):
-            row = self.db.execute(
-                "SELECT embedding FROM embedding_cache WHERE content_hash = ? AND model = ?",
-                (h, model),
-            ).fetchone()
-            if row is not None:
-                found[i] = self.deserialize_embedding(row[0])
-            else:
-                uncached_indices.append(i)
+        hashes = [_content_hash(t) for t in texts]
+        found = self._cached_embeddings(texts)
+        uncached_indices = [i for i in range(len(texts)) if i not in found]
 
         # Fetch embeddings for uncached texts only
         if uncached_indices:
             uncached_texts = [texts[i] for i in uncached_indices]
-            vectors = await self.openai.embed(uncached_texts, model=model)
-            new_embeddings = [np.array(v, dtype=np.float32) for v in vectors]
-
-            for idx, emb in zip(uncached_indices, new_embeddings):
-                found[idx] = emb
-                self.db.execute(
-                    "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES (?, ?, ?)",
-                    (hashes[idx], self.serialize_embedding(emb), model),
-                )
-            self.db.commit()
+            async for part in self._embedder.embed(self.openai, uncached_texts, model=model):
+                for position, vector in part:
+                    idx = uncached_indices[position]
+                    found[idx] = np.array(vector, dtype=np.float32)
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES (?, ?, ?)",
+                        (hashes[idx], self.serialize_embedding(found[idx]), model),
+                    )
+                self.db.commit()
 
         return [found[i] for i in range(len(texts))]
+
+    def _cached_embeddings(self, texts: list[str]) -> dict[int, np.ndarray]:
+        """The embeddings made before, by the text's position in *texts*."""
+        found: dict[int, np.ndarray] = {}
+        for i, text in enumerate(texts):
+            row = self.db.execute(
+                "SELECT embedding FROM embedding_cache WHERE content_hash = ? AND model = ?",
+                (_content_hash(text), self.config.memory.embedding_model),
+            ).fetchone()
+            if row is not None:
+                found[i] = self.deserialize_embedding(row[0])
+        return found
 
     async def get_embedding(self, text: str) -> np.ndarray:
         results = await self.get_embeddings([text])
@@ -236,14 +259,14 @@ class MemoryIndex:
     def is_indexable(self, path: Path) -> bool:
         """Whether *path* holds memories: any ``.md`` under the memory dir
         except AGENTS.md (instructions, already in the system prompt) and
-        files in hidden directories."""
+        files in hidden directories or the chat apps' own."""
         try:
             rel = Path(path).resolve().relative_to(self.config.memory_dir.resolve())
         except ValueError:
             return False
         if rel.suffix != ".md" or rel == Path(self.config.agent_file.name):
             return False
-        return not any(part.startswith(".") for part in rel.parts)
+        return rel.parts[0] not in INTERNAL_DIRS and not any(part.startswith(".") for part in rel.parts)
 
     def indexable_files(self) -> list[Path]:
         return sorted(
@@ -251,14 +274,17 @@ class MemoryIndex:
             if p.is_file() and self.is_indexable(p)
         )
 
-    async def index_file(self, file_path: Path):
+    async def index_file(self, file_path: Path, *, embed: bool = True):
         """Re-index a single file: chunk, embed, store.
 
-        Embeddings are fetched before anything is replaced, so a failed
-        embedding call leaves the file's previous chunks in place.
+        Without a key, with *embed* off, or if embedding fails (which raises),
+        the new chunks are stored with only the embeddings made before, so
+        keyword search finds them; `sync` adds the missing embeddings later.
         """
-        content = file_path.read_text()
+        # The time first: if another process appends in between, the recorded
+        # time is too old and the next sync indexes the file again.
         mtime = file_path.stat().st_mtime
+        content = file_path.read_text()
         path_str = str(file_path)
 
         memory = self.config.memory
@@ -266,11 +292,21 @@ class MemoryIndex:
             content, path_str,
             target_words=memory.chunk_target_words, overlap_words=memory.chunk_overlap_words,
         ) if content.strip() else []
-        embeddings = await self.get_embeddings([c.content for c in chunks])
+        texts = [c.content for c in chunks]
+        try:
+            if embed and self.can_embed:
+                await self.get_embeddings(texts)  # now cached
+        finally:
+            self._store_chunks(file_path, mtime, chunks)
 
+    def _store_chunks(self, file_path: Path, mtime: float, chunks: list[Chunk]) -> None:
+        """Replace the file's chunks, each with its embedding if one is cached."""
+        path_str = str(file_path)
+        embeddings = self._cached_embeddings([c.content for c in chunks])
         with self.db:
             self.db.execute("DELETE FROM chunks WHERE file_path = ?", (path_str,))
-            for chunk, emb in zip(chunks, embeddings):
+            for i, chunk in enumerate(chunks):
+                emb = embeddings.get(i)
                 self.db.execute(
                     """INSERT INTO chunks
                        (file_path, line_start, line_end, content, embedding, file_mtime)
@@ -280,7 +316,7 @@ class MemoryIndex:
                         chunk.line_start,
                         chunk.line_end,
                         chunk.content,
-                        self.serialize_embedding(emb),
+                        None if emb is None else self.serialize_embedding(emb),
                         mtime,
                     ),
                 )
@@ -290,34 +326,65 @@ class MemoryIndex:
             )
 
     async def sync(self) -> bool:
-        """Re-index any memory files that have changed since last indexed.
+        """Re-index any memory files that have changed since last indexed, or
+        were indexed without embeddings when there is a key for them now.
 
         Returns True if anything was updated.
         """
-        changed = False
         files = self.indexable_files()
-        for md_file in files:
-            mtime = md_file.stat().st_mtime
-            row = self.db.execute(
-                "SELECT mtime FROM file_meta WHERE file_path = ?",
-                (str(md_file),),
-            ).fetchone()
-            if row is None or mtime != row[0]:
-                await self.index_file(md_file)
-                changed = True
+        changed = self._forget_missing({str(f) for f in files})
+        self.skipped = {}
+        # Keyword search first: it takes no network, so every change can be
+        # found even if embedding fails or is stopped halfway.
+        for md_file in [f for f in files if self._is_modified(f)]:
+            changed |= await self._try_index(md_file, embed=False)
+        for path_str in sorted(self._files_without_embeddings() if self.can_embed else ()):
+            changed |= await self._try_index(Path(path_str), embed=True)
+        return changed
 
-        # Remove entries for deleted (or no longer indexable) files
+    async def _try_index(self, file_path: Path, *, embed: bool) -> bool:
+        """`index_file`, unless something is wrong with this one file, which
+        must not keep the others out: then it's added to `skipped`. Returns
+        whether it worked."""
+        path_str = str(file_path)
+        try:
+            mtime = file_path.stat().st_mtime
+            refused_mtime, since, reason = self._refused.get(path_str, (None, 0.0, ""))
+            if embed and refused_mtime == mtime and time.monotonic() - since < REFUSAL_PAUSE_S:
+                self.skipped[path_str] = reason
+                return False
+            await self.index_file(file_path, embed=embed)
+            return True
+        except TextRefusedError as exc:
+            self._refused[path_str] = (mtime, time.monotonic(), str(exc))
+            self.skipped[path_str] = str(exc)
+            problem = type(exc).__name__
+        except (OSError, UnicodeDecodeError) as exc:
+            self.skipped[path_str] = problem = type(exc).__name__
+        # Not OpenAI's message: it could quote the note.
+        logger.warning("Could not index {name}: {problem}", name=file_path.name, problem=problem)
+        return False
+
+    def _is_modified(self, file_path: Path) -> bool:
+        row = self.db.execute(
+            "SELECT mtime FROM file_meta WHERE file_path = ?", (str(file_path),),
+        ).fetchone()
+        return row is None or file_path.stat().st_mtime != row[0]
+
+    def _forget_missing(self, existing: set[str]) -> bool:
+        """Remove deleted (or no longer indexable) files. Returns whether
+        there were any."""
         stored = {r[0] for r in self.db.execute("SELECT file_path FROM file_meta").fetchall()}
         stored |= {r[0] for r in self.db.execute("SELECT DISTINCT file_path FROM chunks").fetchall()}
-        existing = {str(f) for f in files}
-        for gone in stored - existing:
-            self.db.execute("DELETE FROM chunks WHERE file_path = ?", (gone,))
-            self.db.execute("DELETE FROM file_meta WHERE file_path = ?", (gone,))
-            changed = True
+        with self.db:
+            for gone in stored - existing:
+                self.db.execute("DELETE FROM chunks WHERE file_path = ?", (gone,))
+                self.db.execute("DELETE FROM file_meta WHERE file_path = ?", (gone,))
+        return bool(stored - existing)
 
-        if changed:
-            self.db.commit()
-        return changed
+    def _files_without_embeddings(self) -> set[str]:
+        return {r[0] for r in self.db.execute(
+            "SELECT DISTINCT file_path FROM chunks WHERE embedding IS NULL")}
 
     # ------------------------------------------------------------------
     # Queries for HybridSearch
@@ -350,7 +417,7 @@ class MemoryIndex:
                 (fts_query, -1 if limit is None else limit),
             ).fetchall()
         except sqlite3.Error as exc:
-            logger.warning("Keyword search failed for {q!r}: {exc}", q=fts_query, exc=exc)
+            logger.warning("Keyword search failed: {exc}", exc=exc)
             return []
 
     def get_chunk(self, chunk_id: int) -> Chunk | None:

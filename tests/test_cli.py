@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
@@ -11,6 +12,7 @@ from click.testing import CliRunner
 from memclaw import backends
 from memclaw.bot import Platform
 from memclaw.cli import cli
+from memclaw.openai_client import TextRefusedError
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +43,9 @@ class _OneShotBackend:
 
     async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
         return "# Personal Memory\n\n## Key Facts\n- Consolidated\n\n## Index\n"
+
+    async def on_agent_shutdown(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -101,19 +106,40 @@ def test_save_then_search_then_index(tmp_path: Path):
     assert "Chunks: 2  Files: 2" in output
 
 
+def test_index_names_the_notes_it_could_not_index(tmp_path: Path):
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "old.md").write_bytes("caf\u00e9".encode("latin-1"))
+    output = _run(tmp_path, "index", exit_code=1)
+    assert "UnicodeDecodeError" in output and "up to date" not in output
+
+
+def test_index_says_when_openai_refuses_everything(tmp_path: Path, monkeypatch):
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "old.md").write_bytes("caf\u00e9".encode("latin-1"))
+    refuse = AsyncMock(side_effect=TextRefusedError("billing limit"))
+    monkeypatch.setattr("memclaw.openai_client.OpenAIClient.embed", refuse)
+    output = _run(tmp_path, "index", exit_code=1)
+    assert "billing limit" in output and "UnicodeDecodeError" in output
+
+
 def test_search_with_nothing_saved(tmp_path: Path):
     assert "No matching memories found." in _run(tmp_path, "search", "anything")
 
 
 @pytest.mark.parametrize("args", [["save", "a note"], ["search", "a query"], ["index"]])
-def test_commands_that_embed_need_the_openai_key(tmp_path: Path, monkeypatch, args):
+def test_the_commands_work_without_the_openai_key(tmp_path: Path, monkeypatch, args):
     monkeypatch.setenv("OPENAI_API_KEY", "")
+    _run(tmp_path, *args)
 
-    output = _run(tmp_path, *args, exit_code=1)
+
+def test_the_bots_need_the_openai_key(tmp_path: Path, monkeypatch, fake_backend):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr("memclaw.cli.needs_setup", lambda: False)
+
+    output = _run(tmp_path, exit_code=1)
 
     assert "Error: OPENAI_API_KEY is not set." in output
     assert "Run memclaw configure to set it." in output
-    assert not list((tmp_path / "m" / "memory").glob("*.md"))
 
 
 # ── consolidate ─────────────────────────────────────────────────────
@@ -131,8 +157,18 @@ def test_consolidate_runs_with_the_chosen_backend(tmp_path: Path, fake_backend):
     assert "- Consolidated" in (memory / "MEMORY.md").read_text()
 
 
+def test_consolidate_closes_the_backend(tmp_path: Path, fake_backend, monkeypatch):
+    closed: list[bool] = []
+
+    async def _close(self):
+        closed.append(True)
+    monkeypatch.setattr(_OneShotBackend, "on_agent_shutdown", _close)
+    _run(tmp_path, "consolidate")
+    assert closed == [True]
+
+
 def test_consolidate_with_nothing_to_do(tmp_path: Path, fake_backend):
-    assert "No daily files to consolidate." in _run(tmp_path, "consolidate")
+    assert "Nothing to consolidate" in _run(tmp_path, "consolidate")
 
 
 def test_consolidate_rejects_a_bad_date(tmp_path: Path, fake_backend):
@@ -149,7 +185,8 @@ def test_an_unknown_backend_is_named(tmp_path: Path, monkeypatch):
     assert "Available: claude, cursor." in " ".join(output.split())
 
 
-def test_a_backend_without_credentials_says_what_to_set(tmp_path: Path):
+def test_a_backend_without_credentials_says_what_to_set(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("PATH", "")  # neither claude nor codex is installed
     output = _run(tmp_path, "consolidate", exit_code=1)
 
     assert "Error: no Claude credential is configured." in output

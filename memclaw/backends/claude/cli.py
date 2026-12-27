@@ -120,7 +120,9 @@ class ClaudeCli:
         self, *, model: str, effort: str | None, system_prompt: str, user_message: str,
     ) -> str:
         """Answer *user_message* in a throwaway CLI with no tools."""
-        options = self.options(model=model, effort=effort, system_prompt=system_prompt, max_turns=1)
+        options = self.options(
+            model=model, effort=effort, system_prompt=system_prompt, max_turns=1, cwd=self._cwd,
+        )
         async with ClaudeSDKClient(options=options) as client:
             reply = await read_one_shot(client, user_message)
         return reply.answer()

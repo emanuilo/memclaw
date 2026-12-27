@@ -1,6 +1,7 @@
 """Tests for MemoryStore — particularly list_unconsolidated_files (spec #2)."""
 from __future__ import annotations
 
+import multiprocessing
 from datetime import date
 from pathlib import Path
 
@@ -96,3 +97,45 @@ def test_save_never_writes_memory_md(tmp_path: Path):
     assert path == cfg.daily_file()
     assert "Durable fact" in path.read_text()
     assert cfg.memory_file.read_text() == before
+
+
+_SAVERS = 8
+_SAVES_EACH = 15
+
+
+def _save_many(memory_dir: Path, saver: int, start) -> None:
+    store = MemoryStore(MemclawConfig(memory_dir=memory_dir))
+    start.wait()
+    for n in range(_SAVES_EACH):
+        # Longer than the default file buffer, which would split the write.
+        store.save(f"entry-{saver}-{n}-start " + "x" * 20_000 + f" entry-{saver}-{n}-end")
+
+
+def test_saves_from_several_processes_at_once_all_survive(tmp_path: Path):
+    """The bot and `memclaw mcp` share the day's note, from its first entry on."""
+    store, cfg = _make_store(tmp_path)
+    context = multiprocessing.get_context("spawn")
+    start = context.Barrier(_SAVERS)
+    savers = [context.Process(target=_save_many, args=(cfg.memory_dir, i, start)) for i in range(_SAVERS)]
+    for saver in savers:
+        saver.start()
+    for saver in savers:
+        saver.join(60)
+        assert saver.exitcode == 0
+
+    text = cfg.daily_file().read_text()
+    assert text.startswith("# ")
+    for saver in range(_SAVERS):
+        for n in range(_SAVES_EACH):
+            assert f"entry-{saver}-{n}-start " + "x" * 20_000 + f" entry-{saver}-{n}-end\n" in text
+
+
+def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, monkeypatch):
+    """Both savers find no note yet; the second one writes after the first."""
+    store, cfg = _make_store(tmp_path)
+    store.save("From the bot")
+    monkeypatch.setattr(Path, "exists", lambda self: False)
+    store.save("From another tool")
+
+    text = cfg.daily_file().read_text()
+    assert "From the bot" in text and "From another tool" in text

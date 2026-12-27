@@ -8,6 +8,7 @@ from typing import Any
 
 from loguru import logger
 
+from ..config import INTERNAL_DIRS
 from .context import Tool, ToolContext, index_written
 
 # Memclaw's own state inside the memory dir. The agent may not read or
@@ -17,7 +18,6 @@ from .context import Tool, ToolContext, index_written
 # directories (e.g. .cursor/, holding the Cursor tool-restriction hooks) are
 # covered by the dot-prefix rule.
 _INTERNAL_NAMES = frozenset({"sessions.json", "sessions.tmp", "meta.json"})
-_INTERNAL_DIRS = frozenset({"whatsapp", "slack"})
 
 UPDATE_INSTRUCTIONS: dict[str, Any] = {
     "name": "update_instructions",
@@ -87,7 +87,7 @@ def _resolve_safe(raw_path: str, memory_dir: Path) -> Path | None:
         return None
     if any(part.startswith(".") for part in parts):
         return None
-    if parts[0] in _INTERNAL_DIRS or rel.name in _INTERNAL_NAMES:
+    if parts[0] in INTERNAL_DIRS or rel.name in _INTERNAL_NAMES:
         return None
     if rel.name.startswith("memclaw.db") or rel.suffix == ".log":
         return None

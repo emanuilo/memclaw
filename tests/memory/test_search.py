@@ -337,3 +337,44 @@ class TestFileFilterBeforeTruncation:
         await _index_text(idx, cfg, "target.md", "tea leaves")
         results = await hs.search("coffee beans", limit=1, file_filter="target.md")
         assert [Path(r.file_path).name for r in results] == ["target.md"]
+
+
+# ────────────────────────────────────────────────────────────────────
+# Without an OpenAI key
+# ────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_without_a_key_search_is_by_keyword_until_there_is_one(cfg):
+    note = cfg.memory_dir / "memory" / "2026-01-01.md"
+    note.write_text("Prefers pnpm over npm\n")
+    cfg.openai.api_key = ""
+    index = MemoryIndex(cfg)
+    try:
+        await index.sync()
+        found = await HybridSearch(cfg, index).search("pnpm")
+        assert [r.match_type for r in found] == ["keyword"]
+        assert not await index.sync()  # nothing to do again
+
+        cfg.openai.api_key = "k"
+        assert await index.sync()
+        assert [r.match_type for r in await HybridSearch(cfg, index).search("pnpm")][0] == "hybrid"
+        assert not await index.sync()
+    finally:
+        index.close()
+
+
+@pytest.mark.asyncio
+async def test_without_a_key_embeddings_made_before_are_kept(cfg):
+    """A tool without the bot's key must not undo what the bot embedded."""
+    note = cfg.memory_dir / "memory" / "2026-01-01.md"
+    note.write_text("First entry\n\n---\n")
+    index = MemoryIndex(cfg)
+    try:
+        await index.index_file(note)
+        cfg.openai.api_key = ""
+        note.write_text("First entry\n\n---\nSecond entry\n")
+        await index.index_file(note)
+        assert len(index.chunk_embeddings()) == 1
+        assert index.get_stats()["chunks"] == 2
+    finally:
+        index.close()

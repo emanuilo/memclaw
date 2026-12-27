@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+from loguru import logger
 
 from ..config import MemclawConfig
 from .index import MemoryIndex
@@ -16,6 +18,8 @@ from .index import MemoryIndex
 # nearly every chunk and only add noise to the BM25 ranking.
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 _MAX_QUERY_TERMS = 32
+# Someone is waiting for the answer; the client would retry for minutes.
+_EMBEDDING_TIMEOUT_S = 10.0
 _STOPWORDS = frozenset("""
 a about after all also am an and any are as at be been before but by can could
 did do does doing don for from had has have he her here hers him his how i if
@@ -65,7 +69,7 @@ class HybridSearch:
     async def search(
         self, query: str, limit: int = 10, file_filter: str | None = None
     ) -> list[SearchResult]:
-        query_embedding = await self.index.get_embedding(query)
+        query_embedding = await self._query_embedding(query)
 
         # Oversample: retrieve 3x candidates for MMR filtering
         internal_limit = limit * 3
@@ -73,7 +77,7 @@ class HybridSearch:
         # With a file filter, rank everything so the filter can't empty a
         # candidate list filled by other files.
         pool = None if file_filter is not None else internal_limit
-        vector_hits = self._vector_search(query_embedding, limit=pool)
+        vector_hits = [] if query_embedding is None else self._vector_search(query_embedding, limit=pool)
         keyword_hits = self._keyword_search(query, limit=pool)
 
         # Merge produces internal_limit candidates (not yet truncated)
@@ -86,6 +90,17 @@ class HybridSearch:
 
         # Apply MMR deduplication (spec #5) and return final top-k
         return self._apply_mmr(candidates, limit)
+
+    async def _query_embedding(self, query: str) -> np.ndarray | None:
+        """None without a key for embeddings, or when making one fails (e.g.
+        offline): the keyword half then searches alone."""
+        if not self.index.can_embed:
+            return None
+        try:
+            return await asyncio.wait_for(self.index.get_embedding(query), _EMBEDDING_TIMEOUT_S)
+        except Exception as exc:
+            logger.exception("Searching by keyword only, embedding the query failed: {e}", e=type(exc).__name__)
+            return None
 
     # ------------------------------------------------------------------
     # Vector search (cosine similarity via numpy)

@@ -7,6 +7,7 @@ import pytest
 
 from memclaw.agent import MemclawAgent
 from memclaw.memory import HybridSearch, MemoryIndex, MemoryStore
+from memclaw.memory.chunking import chunk_text
 from memclaw.openai_client import OpenAIClient
 from memclaw.tools import ToolContext, ToolExecutor
 
@@ -177,7 +178,10 @@ async def test_chunks_do_not_carry_previous_entry_heading(vault):
     store.save("First entry about apples.")
     path = store.save("Second entry about bananas.")
     index = MemoryIndex(vault)
-    chunks = index.chunk_text(path.read_text(), str(path))
+    chunks = chunk_text(
+        path.read_text(), str(path),
+        target_words=vault.memory.chunk_target_words, overlap_words=vault.memory.chunk_overlap_words,
+    )
     bananas = [c for c in chunks if "bananas" in c.content]
     assert len(bananas) == 1
     assert "apples" not in bananas[0].content

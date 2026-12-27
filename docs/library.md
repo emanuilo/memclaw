@@ -1,6 +1,6 @@
 # Using Memclaw as a Library
 
-The store, index and search work without the agent — only `OPENAI_API_KEY` is needed for embeddings.
+The store, index and search work without the agent. With `OPENAI_API_KEY` set, search is by meaning and keyword; without it, by keyword only.
 
 ```python
 import asyncio

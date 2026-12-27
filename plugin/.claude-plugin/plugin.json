@@ -1,0 +1,12 @@
+{
+  "name": "memclaw",
+  "description": "Memclaw's memory of you in every session: loads it at the start, reminds the agent to save, and keeps it tidy",
+  "author": {
+    "name": "Emanuilo Jovanovic"
+  },
+  "homepage": "https://github.com/emanuilo/memclaw/blob/main/docs/mcp.md",
+  "repository": "https://github.com/emanuilo/memclaw",
+  "license": "MIT",
+  "hooks": "./hooks/claude-code.json",
+  "mcpServers": "./mcp.json"
+}

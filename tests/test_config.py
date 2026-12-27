@@ -243,3 +243,19 @@ def test_memory_docs_list_every_memory_setting():
         assert f"`memory.{f.name}`" in text, (
             f"MemorySettings.{f.name} is missing from the Configuration Reference "
             f"in docs/memory-architecture.md")
+
+
+def test_a_home_relative_memory_dir_is_expanded(tmp_path, monkeypatch):
+    """MCP clients pass arguments without a shell, so "~" arrives as typed."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert MemclawConfig(memory_dir="~/vault").memory_dir == tmp_path / "vault"
+
+
+def test_a_key_the_user_left_empty_stays_in_the_file(tmp_path: Path, monkeypatch):
+    """It keeps a work tool's key from being used for the notes."""
+    from memclaw import config
+
+    monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
+    config.ENV_FILE.write_text("OPENAI_API_KEY=\nCLAUDE_MODEL=a\nCLAUDE_EFFORT=high\n")
+    config.update_env_file({"CLAUDE_MODEL": "b", "CLAUDE_EFFORT": ""})
+    assert config.ENV_FILE.read_text() == "OPENAI_API_KEY=\nCLAUDE_MODEL=b\n"
