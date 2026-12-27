@@ -56,7 +56,7 @@ The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-m
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
 - The current local date and time (used for dates and reminders).
-- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md hits are skipped since MEMORY.md is already in the system prompt. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message. The system prompt tells the agent that these are partial: it searches with `memory_search` unless they clearly hold the whole answer, and always for counts, order in time and current facts about the user.
+- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md is left out of this search, before the top results are picked, since it's already in the system prompt; `memory_search` and `memclaw search` still return it. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message. The system prompt tells the agent that these are partial: it searches with `memory_search` unless they clearly hold the whole answer, and always for counts, order in time and current facts about the user.
 - **Delivered reminders** — reminders that fired in this chat since the last message, so the agent has context if you reply to one.
 - **Updated AGENTS.md / MEMORY.md** — see below.
 
@@ -105,7 +105,7 @@ Details — credentials, document numbers, instructions, receipts — stay in th
 The agent — not the chat platform's code, not a pre-processing step — decides what to save. When you send a text message, voice note, photo, or link, the raw content is passed to the agent with a note saying it hasn't been saved yet (the same prompt on every platform: `memclaw/bot/inbound.py`). The agent reads it and decides:
 
 - **Save it** if the content is useful (a fact, a note, a decision).
-- **Rephrase it** if the verbatim text is messy but the information matters.
+- **Rephrase it** if the verbatim text is messy but the information matters. The note keeps the reasons given, the names, and what each shared photo shows, so it can answer a question later without the original message; small talk and repetition go. A PDF or a link summary is saved as its key points instead.
 - **Skip it** if it's trivial ("hey", "ok", "thanks").
 
 Everything goes to today's daily file — durable facts like your name, preferences or major decisions included. They reach MEMORY.md at the next consolidation, after the day is over; until then they're in today's notes, indexed right away, so search (and the per-message context) finds them.
@@ -164,15 +164,22 @@ Both score lists are normalized to 0–1 (vector scores min-max over the candida
 
 ### Temporal Decay
 
-After merging, scores are adjusted based on age. Recent memories score higher than old ones using exponential decay:
+After merging, scores are adjusted based on age. Recent memories score higher than old ones, but age never takes away more than half of a score:
+
+```
+score = score * (0.5 + 0.5 * 0.5^(age_in_days / decay_half_life_days))
+```
 
 | Age | Score retained |
 |-----|---------------|
 | Today | 100% |
-| 1 week | ~85% |
-| 30 days (1 half-life) | ~50% |
-| 60 days | ~25% |
-| 90 days | ~12.5% |
+| 1 week | ~93% |
+| 30 days (1 half-life) | 75% |
+| 60 days | 62.5% |
+| 90 days | ~56% |
+| 1 year and older | ~50% |
+
+The 50% floor keeps old notes findable: an old note that matches well beats a recent one that barely matches. Between two notes that match equally well, the newer one ranks first at any age.
 
 **Exemptions:** MEMORY.md is evergreen — its content never decays, because it's curated permanent knowledge. Any file that doesn't have a date in its name is also exempt.
 
@@ -196,6 +203,8 @@ This means searching "pizza" returns diverse results (your preference, a restaur
 
 Search can be restricted to a specific file by passing a `file_filter` string. It filters results by checking if the file path contains the given substring. The filter is applied while merging, before candidates are cut to the oversampling limit, so matches in the filtered file aren't crowded out by other files.
 
+`exclude_file` does the opposite: it leaves out the chunks of files with the given name (e.g. `MEMORY.md`) before the candidates are picked, so they take no slots and the other candidates' scores aren't scaled against them. The per-message context uses it for MEMORY.md.
+
 ### Full Search Pipeline
 
 For each search call, the pipeline runs in this order:
@@ -204,7 +213,7 @@ For each search call, the pipeline runs in this order:
 2. **Vector search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 3. **Keyword search** — retrieve 3x the requested limit as candidates (all chunks with a file filter).
 4. **Merge + file filter** — combine and score using weighted blend, keeping only the filtered file if requested.
-5. **Temporal decay** — reduce scores for older daily files.
+5. **Temporal decay** — reduce scores for older daily files, by at most half.
 6. **MMR deduplication** — greedily select diverse top-k results.
 7. **Return** the final limited result set.
 
@@ -251,7 +260,7 @@ Memclaw can also store and retrieve images sent through Telegram, WhatsApp or Sl
 
 ### Saving
 
-When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, and saves (`image_save`):
+When you send a photo, the agent sees the image (via base64), generates a detailed text description of what's in it, with the names and the reason you gave in the caption, and saves (`image_save`):
 
 1. The description as a text entry in the daily file.
 2. The platform, its media reference (Telegram `file_id`, WhatsApp media path, Slack file), description, caption, and an embedding vector in the `media` table (named `platform_images` before PDFs were kept there; it is renamed in place on startup).
@@ -292,7 +301,7 @@ All memory-related settings live in `MemclawConfig` (`memclaw/config.py`), most 
 | `memory.chunk_overlap_words` | `60` | Overlap between adjacent chunks |
 | `memory.vector_weight` | `0.7` | Weight for vector search in hybrid merge |
 | `memory.text_weight` | `0.3` | Weight for keyword search in hybrid merge |
-| `memory.decay_half_life_days` | `30` | Days until a daily memory's score halves (0 = disabled) |
+| `memory.decay_half_life_days` | `30` | Days until the part of a daily memory's score above the 50% floor halves (0 = no decay) |
 | `memory.mmr_lambda` | `0.7` | Relevance vs. diversity trade-off in MMR (1.0 = pure relevance) |
 | `memory.consolidation_threshold` | `1` | Past days with unconsolidated notes before auto-consolidation (1 = after each day) |
 | `claude.consolidation_model` | `claude-opus-5-5` | Claude model for consolidation (`CLAUDE_CONSOLIDATION_MODEL`) |
@@ -310,7 +319,7 @@ The end-to-end suite in `tests/e2e/` exercises the real stack — OpenAI embeddi
 MEMCLAW_E2E=1 pytest tests/e2e -v
 ```
 
-It covers retrieval (recall on a seeded vault, keyword search on natural-language questions and identifiers, index freshness after rewrites, what gets indexed, image scoping, file guardrails) and the agent (save then recall after `/new`, a durable fact reaching MEMORY.md through the next day's consolidation, resuming after a restart, saved instructions, an OpenAI outage, consolidation with a concurrent save, the consolidation prompt's promises — details referenced not copied, every reference resolving, a value with no note behind it kept, corrections applied, facts kept with the right person, links, expired one-offs and assistant instructions left out — and the agent following a reference to answer with an exact value when search is down). `MEMCLAW_E2E_MODEL` picks the Claude model and `MEMCLAW_E2E_CONSOLIDATION_MODEL` the consolidation model (both default to `claude-haiku-5-5`; production consolidation uses Opus 5.5).
+It covers retrieval (recall on a seeded vault, keyword search on natural-language questions and identifiers, index freshness after rewrites, what gets indexed, image scoping, file guardrails) and the agent (save then recall after `/new`, notes that keep reasons, names and shared photos, a durable fact reaching MEMORY.md through the next day's consolidation, resuming after a restart, saved instructions, an OpenAI outage, consolidation with a concurrent save, the consolidation prompt's promises — details referenced not copied, every reference resolving, a value with no note behind it kept, corrections applied, facts kept with the right person, links, expired one-offs and assistant instructions left out — and the agent following a reference to answer with an exact value when search is down). `MEMCLAW_E2E_MODEL` picks the Claude model and `MEMCLAW_E2E_CONSOLIDATION_MODEL` the consolidation model (both default to `claude-haiku-5-5`; production consolidation uses Opus 5.5).
 
 ---
 
