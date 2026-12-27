@@ -47,6 +47,27 @@ async def test_save_then_recall_in_a_fresh_conversation(agent_vault):
         await agent.aclose()
 
 
+async def test_notes_keep_reasons_names_and_shared_photos(agent_vault):
+    agent = await _agent(agent_vault)
+    try:
+        await agent.handle(
+            "Today's conversation between Nina and Tomas, to remember:\n\n"
+            'Nina said, "Hey Tomas! Long time no see, how was your week?"\n'
+            'Tomas said, "Busy! I quit the choir, because the rehearsals clashed with '
+            'my pottery class at Clay Corner."\n'
+            'Nina said, "Oh no! I finished Piranesi, my sister Ivana lent it to me."\n'
+            'Tomas said, "Nice. Look what I made for my cat Biscuit!" and shared a photo '
+            "of a green bowl with a fish painted on it",
+            chat_id="1",
+        )
+        note = agent_vault.daily_file().read_text().lower()
+        for kept in ("rehearsal", "clay corner", "piranesi", "ivana", "biscuit",
+                     "photo", "green", "fish"):
+            assert kept in note, kept
+    finally:
+        await agent.aclose()
+
+
 async def test_durable_fact_reaches_memory_md_after_the_day(agent_vault):
     """The agent only writes today's notes; the next day's consolidation
     (default settings, not forced) puts the fact into MEMORY.md."""
