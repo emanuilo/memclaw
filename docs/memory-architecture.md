@@ -56,7 +56,7 @@ The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-m
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
 - The current local date and time (used for dates and reminders).
-- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md hits are skipped since MEMORY.md is already in the system prompt. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message.
+- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md is left out of this search, before the top results are picked, since it's already in the system prompt; `memory_search` and `memclaw search` still return it. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message.
 - **Delivered reminders** — reminders that fired in this chat since the last message, so the agent has context if you reply to one.
 - **Updated AGENTS.md / MEMORY.md** — see below.
 
@@ -202,6 +202,8 @@ This means searching "pizza" returns diverse results (your preference, a restaur
 ### File Filtering
 
 Search can be restricted to a specific file by passing a `file_filter` string. It filters results by checking if the file path contains the given substring. The filter is applied while merging, before candidates are cut to the oversampling limit, so matches in the filtered file aren't crowded out by other files.
+
+`exclude_file` does the opposite: it leaves out the chunks of files with the given name (e.g. `MEMORY.md`) before the candidates are picked, so they take no slots and the other candidates' scores aren't scaled against them. The per-message context uses it for MEMORY.md.
 
 ### Full Search Pipeline
 

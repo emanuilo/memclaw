@@ -4,6 +4,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -66,8 +67,16 @@ class HybridSearch:
         return self.index.media.search(query_embedding, limit=limit, platform=platform)
 
     async def search(
-        self, query: str, limit: int = 10, file_filter: str | None = None
+        self,
+        query: str,
+        limit: int = 10,
+        file_filter: str | None = None,
+        *,
+        exclude_file: str | None = None,
     ) -> list[SearchResult]:
+        """The *limit* chunks that best match *query*, from files whose path
+        contains *file_filter*. The chunks of files named *exclude_file* are
+        left out before the candidates are picked, so they take no slots."""
         query_embedding = await self.index.get_embedding(query)
 
         # Oversample: retrieve 3x candidates for MMR filtering
@@ -76,8 +85,9 @@ class HybridSearch:
         # With a file filter, rank everything so the filter can't empty a
         # candidate list filled by other files.
         pool = None if file_filter is not None else internal_limit
-        vector_hits = self._vector_search(query_embedding, limit=pool)
-        keyword_hits = self._keyword_search(query, limit=pool)
+        excluded = self.index.chunk_ids(exclude_file) if exclude_file else frozenset()
+        vector_hits = self._vector_search(query_embedding, limit=pool, excluded=excluded)
+        keyword_hits = self._keyword_search(query, limit=pool, excluded=excluded)
 
         # Merge produces internal_limit candidates (not yet truncated)
         candidates = self._merge(
@@ -95,7 +105,8 @@ class HybridSearch:
     # ------------------------------------------------------------------
 
     def _vector_search(
-        self, query_embedding: np.ndarray, limit: int | None
+        self, query_embedding: np.ndarray, limit: int | None,
+        excluded: frozenset[int] = frozenset(),
     ) -> list[tuple[int, float]]:
         # Spec #8 Phase 1: use the cached embedding matrix while the chunks
         # haven't changed, avoiding repeated deserialization from SQLite.
@@ -116,8 +127,9 @@ class HybridSearch:
         q_norm = np.linalg.norm(query_embedding)
         similarities = (matrix @ query_embedding) / (norms * q_norm + 1e-8)
 
-        top_idx = np.argsort(similarities)[::-1][:limit]
-        return [(ids[i], float(similarities[i])) for i in top_idx]
+        ranked = np.argsort(similarities)[::-1]
+        kept = (i for i in ranked if ids[i] not in excluded)
+        return [(ids[i], float(similarities[i])) for i in islice(kept, limit)]
 
     # ------------------------------------------------------------------
     # Keyword search (FTS5 / BM25)
@@ -137,11 +149,16 @@ class HybridSearch:
             return None
         return " OR ".join(f'"{t}"' for t in terms[:_MAX_QUERY_TERMS])
 
-    def _keyword_search(self, query: str, limit: int | None) -> list[tuple[int, float]]:
+    def _keyword_search(
+        self, query: str, limit: int | None, excluded: frozenset[int] = frozenset(),
+    ) -> list[tuple[int, float]]:
         fts_query = self._fts_query(query)
         if fts_query is None:
             return []
-        rows = self.index.keyword_matches(fts_query, limit)
+        # Enough matches that *limit* are left once the excluded are dropped.
+        fetch = None if limit is None else limit + len(excluded)
+        matches = self.index.keyword_matches(fts_query, fetch)
+        rows = [r for r in matches if r[0] not in excluded][:limit]
         if not rows:
             return []
 

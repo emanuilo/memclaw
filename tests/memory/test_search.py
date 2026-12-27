@@ -351,6 +351,34 @@ class TestCacheInvalidation:
         assert results and "penicillin" in results[0].content
 
 
+class TestExcludeFile:
+    @pytest.mark.asyncio
+    async def test_excluded_file_takes_no_slots(self, cfg, idx, hs):
+        """The same results as before the file was indexed, even when its
+        chunks alone would fill the candidate pool."""
+        for i in range(8):
+            await _index_text(idx, cfg, f"note{i}.md", f"coffee beans note number {i} " + "filler " * i)
+        before = await hs.search("coffee beans", limit=3)
+
+        overview = await _index_text(idx, cfg, "MEMORY.md", "coffee beans\n---\n" * 20)
+        plain = await hs.search("coffee beans", limit=3)
+        assert plain[0].file_path == str(overview)
+
+        after = await hs.search("coffee beans", limit=3, exclude_file="MEMORY.md")
+        assert [r.file_path for r in after] == [r.file_path for r in before]
+        assert len(after) == 3
+
+    @pytest.mark.asyncio
+    async def test_file_indexed_through_another_path_is_still_excluded(self, cfg, idx, hs, tmp_path):
+        """Another process may have indexed the vault through a symlink."""
+        await _index_text(idx, cfg, "not-MEMORY.md", "coffee beans")
+        (cfg.memory_dir / "MEMORY.md").write_text("coffee beans")
+        (tmp_path / "link").symlink_to(cfg.memory_dir)
+        await idx.index_file(tmp_path / "link" / "MEMORY.md")
+        found = await hs.search("coffee beans", limit=3, exclude_file="MEMORY.md")
+        assert [Path(r.file_path).name for r in found] == ["not-MEMORY.md"]
+
+
 class TestFileFilterBeforeTruncation:
     @pytest.mark.asyncio
     async def test_filter_finds_matches_crowded_out_by_other_files(self, cfg, idx, hs):
