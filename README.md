@@ -41,7 +41,7 @@ The setup wizard asks where you want to talk to Memclaw — **Telegram**, **What
 
 - Per-platform setup (BotFather, WhatsApp pairing, the Slack manifest): [docs/platforms.md](docs/platforms.md)
 - Running it 24/7 on a server: [docs/docker.md](docs/docker.md)
-- Automatic memory in Claude Code, Codex and Cursor, no bot or API key needed: [docs/mcp.md](docs/mcp.md)
+- Automatic memory in Claude Code and Codex, no bot or API key needed: [docs/mcp.md](docs/mcp.md)
 - Upgrading from 2.x: [docs/upgrading.md](docs/upgrading.md)
 
 ## What you can send it

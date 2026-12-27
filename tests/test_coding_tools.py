@@ -15,7 +15,6 @@ import pytest
 
 from memclaw import coding_tools
 from memclaw.config import MemclawConfig
-from memclaw.instructions import NOT_WORTH_SAVING, WORTH_SAVING
 from memclaw.memory import MemoryStore
 
 ROOT = Path(__file__).parent.parent
@@ -51,8 +50,7 @@ def hook(vault, started, monkeypatch, capsys):
         out = capsys.readouterr().out
         if not out:
             return ""
-        answer = json.loads(out)
-        return answer.get("additional_context") or answer["hookSpecificOutput"]["additionalContext"]
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
     return _run
 
 
@@ -115,25 +113,16 @@ def test_a_new_vault_gets_only_the_rules(hook):
     assert "recent Memclaw notes" not in hook("recent-notes")
 
 
-def test_cursor_gets_everything_from_one_hook(vault, hook):
-    vault.memory_file.write_text("# Personal Memory\n- likes tea")
-    _note(vault, TODAY, "a new note")
-
-    text = hook("session-start", tool="cursor")
-
-    assert "likes tea" in text and "a new note" in text and "memory_save" in text
-
-
 # ── Background consolidation ────────────────────────────────────────
 
 
 @pytest.mark.parametrize("tool, using", [
-    ("claude-code", ["--using", "claude"]), ("codex", ["--using", "codex"]), ("cursor", []),
+    ("claude-code", "claude"), ("codex", "codex"),
 ])
 def test_a_finished_day_is_consolidated_with_the_tools_own_login(vault, hook, started, tool, using):
     _note(vault, YESTERDAY, "a note")
-    hook("session-start", tool=tool)
-    assert started == [["/bin/memclaw", "--memory-dir", str(vault.memory_dir), "consolidate", *using]]
+    hook("memory", tool=tool)
+    assert started == [["/bin/memclaw", "--memory-dir", str(vault.memory_dir), "consolidate", "--using", using]]
 
 
 def test_consolidation_starts_at_most_once_an_hour(vault, hook, started):
@@ -200,7 +189,7 @@ def test_the_prompt_hook_doesnt_load_the_slow_modules(vault):
     assert subprocess.run([sys.executable, "-c", code], input="{}", text=True).returncode == 0
 
 
-@pytest.mark.parametrize("tool, name", [("claude-code", "claude"), ("codex", "codex"), ("cursor", "cursor")])
+@pytest.mark.parametrize("tool, name", [("claude-code", "claude"), ("codex", "codex")])
 def test_the_plugin_runs_hooks_that_exist(tool, name):
     plugin = ROOT / "plugin"
     manifest = json.loads((plugin / f".{name}-plugin" / "plugin.json").read_text())
@@ -209,8 +198,7 @@ def test_the_plugin_runs_hooks_that_exist(tool, name):
     commands = re.findall(r"memclaw-hook ([\w-]+) ([\w-]+)", (plugin / manifest["hooks"]).read_text())
     assert commands and all(t == tool for _, t in commands)
     events = {event for event, _ in commands}
-    assert events == ({"session-start"} if tool == "cursor" else {"memory", "recent-notes", "prompt", "saved"})
-    assert events <= set(coding_tools._EVENTS)
+    assert events == {"memory", "recent-notes", "prompt", "saved"} == set(coding_tools._EVENTS)
 
 
 def test_notes_saved_by_memclaw_are_shown_entry_by_entry(vault, hook):
@@ -256,21 +244,21 @@ def test_a_vault_in_the_environment_wins_over_the_env_file(vault, hook, tmp_path
 
 def test_consolidation_gets_nothing_from_a_projects_environment(vault, hook, tmp_path, monkeypatch):
     """Else the notes could go to an employer's account or proxy."""
-    (tmp_path / "saved.env").write_text('CURSOR_API_KEY="saved-for-memclaw"\n')
+    (tmp_path / "saved.env").write_text('CLAUDE_CODE_OAUTH_TOKEN="saved-for-memclaw"\n')
     monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "saved.env")
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-                 "CODEX_API_KEY", "OPENAI_API_KEY", "AGENT_BACKEND", "CURSOR_API_KEY", "SOMETHING_NEW"):
+                 "CODEX_API_KEY", "OPENAI_API_KEY", "AGENT_BACKEND", "CLAUDE_CODE_OAUTH_TOKEN", "SOMETHING_NEW"):
         monkeypatch.setenv(name, "a-projects")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy")
     environments: list[dict[str, str]] = []
     monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda _, env, **__: environments.append(env))
     _note(vault, YESTERDAY, "A finished day")
 
-    hook("session-start", "cursor")
+    hook("memory")
 
     [env] = environments
     assert "a-projects" not in env.values()
-    assert env["CURSOR_API_KEY"] == "saved-for-memclaw" and env["HTTPS_PROXY"] == "http://proxy"
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "saved-for-memclaw" and env["HTTPS_PROXY"] == "http://proxy"
     assert env["MEMCLAW_MEMORY_DIR"] == str(vault.memory_dir)
     assert "/opt/homebrew/bin" in env["PATH"]  # a desktop app's PATH lacks it
 
@@ -301,8 +289,3 @@ def test_the_plugins_server_is_the_memclaw_installed_with_the_hook(tmp_path, mon
     ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
     assert ran.stdout == "new mcp\n"
-
-
-def test_the_cursor_rule_says_what_the_other_tools_are_told():
-    rule = (ROOT / "plugin" / "rules" / "memclaw.mdc").read_text()
-    assert WORTH_SAVING in rule and NOT_WORTH_SAVING in rule

@@ -1,10 +1,10 @@
-# Your memory in Claude Code, Codex, Cursor and other AI tools
+# Your memory in Claude Code, Codex and other AI tools
 
-The Memclaw plugin gives a coding tool your memory automatically. In every new session:
+The Memclaw plugin gives Claude Code and Codex your memory automatically. In every new session:
 
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
 - **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter in other projects: preferences, decisions, people, what a project is. Details of one repository stay in the tool's own project memory.
-- **It doesn't forget to save.** After 10 prompts without a save, the agent gets a one-line reminder with your next prompt (Claude Code and Codex).
+- **It doesn't forget to save.** After 10 prompts without a save, the agent gets a one-line reminder with your next prompt.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.
@@ -36,8 +36,6 @@ codex plugin marketplace add emanuilo/memclaw
 codex plugin add memclaw@memclaw
 ```
 
-Cursor (now also called Grok Build): add `emanuilo/memclaw` as a plugin marketplace, for example with `agent plugin marketplace add https://github.com/emanuilo/memclaw`, then install **memclaw** from **Customize**. The Cursor plugin follows Cursor's documentation but hasn't been tested in Cursor yet.
-
 **3. Check it.** Start a new session and ask *"What do you remember about me?"* With a new vault the answer is "nothing yet": tell it something to remember, such as a preference.
 
 If you connected `memclaw mcp` by hand before, remove that entry: the plugin includes it.
@@ -53,9 +51,7 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first.
 
-**Consolidation** runs `memclaw consolidate` on your existing plan: with your Claude login from Claude Code (or the Claude credential in `~/.memclaw/.env`), with your `codex` login from Codex (you need the `codex` command, not only the desktop app). API keys and API addresses in the tool's environment are ignored, since they may be a project's. From Cursor it uses the Claude or Cursor credential in `~/.memclaw/.env`, else your installed `claude` or `codex`. The model gets the new notes and the current `MEMORY.md`, but no tools. Only Memclaw writes `MEMORY.md`, and a lock keeps the bot and the plugin from doing it at the same time. It runs at most once an hour; if `MEMORY.md` doesn't update, look in `~/.memclaw/.coding-tools/consolidation.log`.
-
-**Cursor** differs in two ways. Its Agents Window ignores what a session-start hook returns (reported again in December 2026), so the plugin also has an always-on rule that tells the agent to read `MEMORY.md` first. That works only if the agent follows it. And there is no reminder to save, because Cursor documents no way to add text to a prompt.
+**Consolidation** runs `memclaw consolidate` on your existing plan: with your Claude login from Claude Code (or the Claude credential in `~/.memclaw/.env`), with your `codex` login from Codex (you need the `codex` command, not only the desktop app). API keys and API addresses in the tool's environment are ignored, since they may be a project's. The model gets the new notes and the current `MEMORY.md`, but no tools. Only Memclaw writes `MEMORY.md`, and a lock keeps the bot and the plugin from doing it at the same time. It runs at most once an hour; if `MEMORY.md` doesn't update, look in `~/.memclaw/.coding-tools/consolidation.log`.
 
 **Search** works by keyword without an API key: it finds the words you type, not synonyms or other languages. For search by meaning, put an [OpenAI API key](https://platform.openai.com/api-keys) in `~/.memclaw/.env` as `OPENAI_API_KEY=sk-...`; existing notes are upgraded at the next search. That sends the text of your notes to OpenAI. If the file has no key, an `OPENAI_API_KEY` in the tool's environment is used; write an empty `OPENAI_API_KEY=` in the file to prevent that. If the tool runs with `OPENAI_BASE_URL` set, for example to an employer's proxy, embedding requests go there too; set your own value in the file to override it.
 
@@ -90,7 +86,7 @@ claude mcp add --scope user memclaw -- memclaw mcp    # Claude Code
 codex mcp add memclaw -- memclaw mcp                  # Codex
 ```
 
-Cursor (`~/.cursor/mcp.json`) and most other tools:
+Most other tools take this in their MCP settings:
 
 ```json
 {

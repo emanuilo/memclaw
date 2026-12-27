@@ -36,8 +36,7 @@ def _bridge_process(client: Any) -> asyncio.subprocess.Process | None:
 
 
 class CursorBridge:
-    """A bridge client, launched when first needed. All chats share one;
-    each consolidation has its own for the length of the call."""
+    """The one bridge client the whole Memclaw process shares."""
 
     def __init__(self, cwd: str) -> None:
         self._cwd = cwd

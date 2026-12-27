@@ -1,12 +1,12 @@
-"""`memclaw-hook`: automatic memory in Claude Code, Codex and Cursor.
+"""`memclaw-hook`: automatic memory in Claude Code and Codex.
 
-The plugin in plugin/ makes those tools run `memclaw-hook <event> <tool>` at
+The plugin in plugin/ makes both tools run `memclaw-hook <event> <tool>` at
 fixed moments, and connects them to `memclaw mcp` for search, reading and
 saving. A hook answers on stdout with text for the agent's context:
 
 - memory, recent-notes: when a session starts, MEMORY.md, and the notes that
   aren't in it yet with the rules for saving. Two hooks, because Claude Code
-  takes 10,000 characters from each. Cursor gets both from session-start.
+  takes 10,000 characters from each.
 - prompt: a reminder to save, after many prompts without a save. `saved`,
   run after each save, starts the count again.
 
@@ -50,8 +50,7 @@ _CONSOLIDATION_PAUSE_S = 3600
 
 _SESSION_FILES_KEPT_S = 7 * 24 * 3600
 
-# The tools whose own login `memclaw consolidate --using` can use. For the
-# others it takes what is configured or installed.
+# The tool's own login, for `memclaw consolidate --using`.
 _CONSOLIDATES_WITH = {"claude-code": "claude", "codex": "codex"}
 
 _MEMORY_INTRO = """\
@@ -95,7 +94,7 @@ def main() -> None:
         logger.exception("The Memclaw hook {a} failed: {exc}", a=sys.argv[1:], exc=exc)
         sys.exit(1)
     if text:
-        json.dump(_answer(event, tool, text), sys.stdout)
+        json.dump(_answer(event, text), sys.stdout)
 
 
 def _memclaw() -> str:
@@ -110,18 +109,12 @@ def _session_id(hook_input: str) -> str:
     return re.sub(r"[^\w-]", "", str(fields.get("session_id", "")))[:80]
 
 
-def _answer(event: str, tool: str, text: str) -> dict:
-    if tool == "cursor":
-        return {"additional_context": text}
+def _answer(event: str, text: str) -> dict:
     name = "UserPromptSubmit" if event == "prompt" else "SessionStart"
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
 
 
 # ── Session start ────────────────────────────────────────────────────
-
-
-def _session_start(config: MemclawConfig, tool: str, session: str) -> str:
-    return f"{_memory(config, tool, session)}\n\n{_recent_notes(config, tool, session)}"
 
 
 def _memory(config: MemclawConfig, tool: str, _session: str) -> str:
@@ -183,9 +176,10 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
     log = _state_dir(config) / "consolidation.log"
     if log.exists() and time.time() - log.stat().st_mtime < _CONSOLIDATION_PAUSE_S:
         return
-    command = [_memclaw(), "--memory-dir", str(config.memory_dir), "consolidate"]
-    if tool in _CONSOLIDATES_WITH:
-        command += ["--using", _CONSOLIDATES_WITH[tool]]
+    command = [
+        _memclaw(), "--memory-dir", str(config.memory_dir),
+        "consolidate", "--using", _CONSOLIDATES_WITH[tool],
+    ]
     with open(log, "w") as output:
         subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
@@ -228,7 +222,6 @@ def _state_dir(config: MemclawConfig) -> Path:
 
 
 _EVENTS: dict[str, Callable[[MemclawConfig, str, str], str]] = {
-    "session-start": _session_start,
     "memory": _memory,
     "recent-notes": _recent_notes,
     "prompt": _prompt,
