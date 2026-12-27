@@ -353,6 +353,16 @@ class MemoryIndex:
             logger.warning("Keyword search failed for {q!r}: {exc}", q=fts_query, exc=exc)
             return []
 
+    def chunk_ids(self, file_name: str) -> frozenset[int]:
+        """The ids of the chunks of files named *file_name*. By name, because
+        the stored paths depend on how the memory dir was spelled (e.g.
+        through a symlink) by whichever process indexed last."""
+        rows = self.db.execute(
+            "SELECT id FROM chunks WHERE substr('/' || file_path, -length(?1)) = ?1",
+            (f"/{file_name}",),
+        )
+        return frozenset(chunk_id for (chunk_id,) in rows)
+
     def get_chunk(self, chunk_id: int) -> Chunk | None:
         """The stored chunk with this id (without its embedding)."""
         row = self.db.execute(

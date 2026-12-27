@@ -149,7 +149,7 @@ class MemclawAgent:
 
         It stays in the session transcript, so it only carries what changes
         per turn and keeps memory snippets short. MEMORY.md is already in
-        the system prompt, so its search hits are skipped.
+        the system prompt, so the search leaves it out.
         """
         now = datetime.now()
         parts = [
@@ -167,18 +167,19 @@ class MemclawAgent:
             parts.append(memory_update)
 
         try:
-            results = await self.search.search(message, limit=_CONTEXT_RESULTS + 2)
+            # Two more than are shown, for a wider choice: the search
+            # considers three candidates per result asked for.
+            results = await self.search.search(
+                message, limit=_CONTEXT_RESULTS + 2, exclude_file=self.config.memory_file.name,
+            )
         except Exception as exc:
             # E.g. OpenAI unreachable: answer without memories rather than
             # failing the message. memory_search reports its own errors.
             logger.exception("Context memory search failed: {exc}", exc=exc)
             results = []
-        results = [
-            r for r in results if Path(r.file_path).name != self.config.memory_file.name
-        ][:_CONTEXT_RESULTS]
         if results:
             parts.append("Relevant memories:")
-            for r in results:
+            for r in results[:_CONTEXT_RESULTS]:
                 snippet = " ".join(r.content.split())
                 if len(snippet) > _CONTEXT_SNIPPET_CHARS:
                     snippet = snippet[:_CONTEXT_SNIPPET_CHARS] + "…"
