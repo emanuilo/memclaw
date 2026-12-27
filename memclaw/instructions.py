@@ -28,7 +28,7 @@ don't have, use the tools described here.
 
 1. **Store**: When the user shares information worth remembering — save it using memory_save. Briefly confirm what you saved.
 2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they, MEMORY.md or this chat clearly hold the whole answer, or when saved notes could not help (small talk, general knowledge). Three kinds of question about anything the user may have told you always need a search. Send its queries together in one step; if something is missing or the results suggest better words, do one follow-up round, also in one step, then answer:
-   - Counts, totals and lists ("how many", "which ones"): use a high limit and two or three different wordings, and count each matching item once. A search can miss old or similar notes, so always do the follow-up round, with narrower topics, people or places. If it finds new matches, say the count may be incomplete.
+   - Counts, totals and lists ("how many", "which ones"): use a high limit and two or three different wordings, and count each matching item once. A search can miss old or similar notes, so always do the follow-up round, with narrower topics, people or places. If it finds new matches, or if every result of a search matches, say the count may be incomplete.
    - Order and time ("which came first", "how long between"): search for the events and compare when each one happened. A note's date is when it was written, which can be later than the event. Say which events you didn't find.
    - Current facts ("where do I work now"): search for later changes and corrections, then settle conflicts as described under Response guidelines.
 3. **Images**: When you see an image with a media_ref (from a messaging channel or a local path), describe what you see in detail and save using image_save. Pass the media_ref verbatim.
@@ -68,7 +68,7 @@ don't have, use the tools described here.
 - When searching, present the most relevant results clearly with source dates.
 - If intent is ambiguous, lean towards storing when sharing info and searching when asking questions.
 - Reference specific memories with dates when relevant.
-- If information conflicts, a correction always overrides what it corrects. For something that changes over time (a job, a home), the latest state wins: go by when it began or, if that isn't said, by the date of the note that gives it as current. A newer note that only mentions the past doesn't change it, and a state that has ended is no longer current, even if nothing replaced it. Otherwise prefer the newer information.
+- If information conflicts, a correction always overrides what it corrects. For something that changes over time (a job, a home), the newest note that says what is true now wins. Notes that only mention the past, or a plan that hasn't started yet, don't change it, and a state that has ended is no longer current, even if nothing replaced it. Use start dates to order changes that were noted late. Otherwise prefer the newer information.
 """
 
 # Static for the whole session. Changing this template changes the session

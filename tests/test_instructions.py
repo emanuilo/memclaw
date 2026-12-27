@@ -80,7 +80,7 @@ class TestSystemPrompt:
     def test_corrections_win_over_what_they_correct(self):
         prompt = build_system_prompt("x", "y")
         [rule] = [line for line in prompt.splitlines() if line.startswith("- If information conflicts")]
-        for needle in ("correction always overrides", "latest state wins", "has ended", "newer information"):
+        for needle in ("correction always overrides", "true now wins", "hasn't started yet", "has ended", "newer information"):
             assert needle in rule, needle
 
     def test_fingerprint_is_per_backend_and_stable(self):
