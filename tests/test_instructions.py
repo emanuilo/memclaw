@@ -77,6 +77,12 @@ class TestSystemPrompt:
         for needle in ("memory_search", "always search", "Counts", "Order", "Current facts"):
             assert needle in search, needle
 
+    def test_corrections_win_over_what_they_correct(self):
+        prompt = build_system_prompt("x", "y")
+        [rule] = [line for line in prompt.splitlines() if line.startswith("- If information conflicts")]
+        for needle in ("correction always overrides", "began most recently", "newer information"):
+            assert needle in rule, needle
+
     def test_fingerprint_is_per_backend_and_stable(self):
         assert instructions_fingerprint("claude") == instructions_fingerprint("claude")
         assert instructions_fingerprint("claude") != instructions_fingerprint("cursor")
