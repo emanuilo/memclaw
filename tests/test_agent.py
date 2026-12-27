@@ -228,9 +228,6 @@ class TestSystemPromptAndContext:
         agent.search.search = AsyncMock(return_value=[
             SearchResult(file_path="memory/2025-03-01.md", line_start=0, line_end=1,
                          content="Bought   a red\nbike", score=0.9, match_type="hybrid"),
-            SearchResult(file_path=str(cfg.memory_file), line_start=0, line_end=1,
-                         content="already in the system prompt", score=0.8,
-                         match_type="hybrid"),
             SearchResult(file_path="memory/2025-03-02.md", line_start=0, line_end=1,
                          content="x" * 2000, score=0.7, match_type="hybrid"),
         ])
@@ -241,7 +238,6 @@ class TestSystemPromptAndContext:
         assert context.startswith("<context>\nCurrent local time: ")
         assert context.endswith("</context>")
         assert "- [2025-03-01] Bought a red bike" in context
-        assert "already in the system prompt" not in context
         # Long snippets are cut at 1,000 characters.
         assert f"- [2025-03-02] {'x' * 1000}…" in context
         agent.close()
@@ -571,6 +567,27 @@ class TestSandboxedFileTools:
         }
         assert set(names) == expected
         assert len(names) == len(expected)
+
+
+class TestContextMemories:
+    @pytest.mark.asyncio
+    async def test_memory_md_takes_no_search_slots(self, cfg: MemclawConfig, fake_backend: FakeBackend):
+        """The context block has five notes even when MEMORY.md matches best,
+        while memory_search still finds MEMORY.md."""
+        agent = _make_agent(cfg, fake_backend)
+        cfg.memory_file.write_text("agent notes\n---\n" * 30)
+        for i in range(6):
+            (cfg.memory_dir / f"topic{i}.md").write_text(f"agent notes about subject{i} and detail{i}")
+        await agent.index.sync()
+        assert len(agent.index.chunk_ids(cfg.memory_file.name)) > 21  # more than the candidate pool
+
+        context = await agent.build_context("agent notes")
+        assert context.count("- [topic") == 5
+        assert "[MEMORY]" not in context
+
+        found = await agent._tools.execute("memory_search", {"query": "agent notes"})
+        assert "source: permanent memory" in found
+        agent.close()
 
 
 # ────────────────────────────────────────────────────────────────────
