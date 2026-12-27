@@ -75,11 +75,11 @@ class TestSystemPrompt:
     def test_counts_order_and_current_facts_need_a_search(self):
         prompt = build_system_prompt("x", "y")
         search = prompt[prompt.index("2. **Search**"):prompt.index("3. **Images**")]
-        for needle in ("memory_search", "always search", "Counts", "Order", "Current facts"):
+        for needle in ("memory_search", "always need a search", "Counts", "Order", "Current facts"):
             assert needle in search, needle
 
     def test_search_rules_give_the_real_result_limit(self):
-        assert f"at most {_MAX_SEARCH_RESULTS} results" in build_system_prompt("x", "y")
+        assert f"the maximum limit, {_MAX_SEARCH_RESULTS}." in build_system_prompt("x", "y")
 
     def test_corrections_win_over_what_they_correct(self):
         prompt = build_system_prompt("x", "y")
