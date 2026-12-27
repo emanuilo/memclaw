@@ -66,6 +66,17 @@ class TestSystemPrompt:
     def test_explains_references(self):
         assert "file_read" in _SYSTEM_PROMPT_TEMPLATE and "→ memory/" in _SYSTEM_PROMPT_TEMPLATE
 
+    def test_context_memories_are_partial(self):
+        prompt = build_system_prompt("x", "y")
+        context = prompt[prompt.index("=== PER-MESSAGE CONTEXT ==="):prompt.index("=== PERMANENT MEMORY")]
+        assert "partial" in context and "Search rules" in context
+
+    def test_counts_order_and_current_facts_need_a_search(self):
+        prompt = build_system_prompt("x", "y")
+        search = prompt[prompt.index("2. **Search**"):prompt.index("3. **Images**")]
+        for needle in ("memory_search", "always search", "Counts", "Order", "Current facts"):
+            assert needle in search, needle
+
     def test_fingerprint_is_per_backend_and_stable(self):
         assert instructions_fingerprint("claude") == instructions_fingerprint("claude")
         assert instructions_fingerprint("claude") != instructions_fingerprint("cursor")
