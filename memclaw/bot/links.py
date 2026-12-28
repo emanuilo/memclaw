@@ -112,12 +112,14 @@ class LinkProcessor:
         # One line, so page text can't pose as a new part of the user's message.
         return " ".join(summary.split())[:_MAX_SUMMARY_CHARS]
 
-    async def _summary_of(self, url: str, fetches: asyncio.Semaphore) -> str | None:
+    async def _summary_of(
+        self, url: str, fetches: asyncio.Semaphore, summaries: asyncio.Semaphore,
+    ) -> str | None:
         async with fetches:
             content = await self.fetch_content(url)
         if not content:
             return None
-        async with self._summary_slots:
+        async with summaries, self._summary_slots:
             return await self.summarize(content, url)
 
     async def process_links(self, text: str) -> list[dict]:
@@ -128,7 +130,9 @@ class LinkProcessor:
         if not urls:
             return []
         fetches = asyncio.Semaphore(_MAX_FETCHES)
-        tasks = [asyncio.create_task(self._summary_of(url, fetches)) for url in urls]
+        # So this message's links don't all queue ahead of another chat's.
+        summaries = asyncio.Semaphore(_MAX_SUMMARIES)
+        tasks = [asyncio.create_task(self._summary_of(url, fetches, summaries)) for url in urls]
         try:
             _, late = await asyncio.wait(tasks, timeout=_MESSAGE_TIMEOUT)
         finally:

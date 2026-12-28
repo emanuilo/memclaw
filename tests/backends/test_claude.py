@@ -1,6 +1,7 @@
 """Tests for the Claude Agent SDK backend."""
 from __future__ import annotations
 
+import asyncio
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -732,6 +733,38 @@ class TestOptionsCarryModelAndEffort:
         options = sdk.call_args.kwargs["options"]
         assert (options.model, options.effort) == ("claude-sonnet-5-6", "low")
         assert options.tools == [] and not options.mcp_servers  # the page can't use any tool
+
+    @pytest.mark.asyncio
+    async def test_a_second_cancel_does_not_interrupt_stopping_the_cli(self, claude_config):
+        """The SDK skips killing a hung CLI when its close is cancelled."""
+        started, stopped = asyncio.Event(), []
+
+        class HungClient:
+            def __init__(self, options):
+                pass
+
+            async def __aenter__(self):
+                try:
+                    started.set()
+                    await asyncio.sleep(60)
+                finally:
+                    await asyncio.sleep(0.05)
+                    stopped.append(True)
+
+            async def __aexit__(self, *exc):
+                pass
+
+        backend = ClaudeAgentBackend(claude_config(oauth="x"))
+        with patch(_SDK_CLIENT, HungClient):
+            call = asyncio.create_task(backend.run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u"))
+            await started.wait()
+            for _ in range(2):
+                call.cancel()
+                await asyncio.sleep(0.01)
+            assert call.cancelled() and not stopped
+            await backend.on_agent_shutdown()  # waits for the CLI to be gone
+        assert stopped
 
     @pytest.mark.asyncio
     async def test_one_shot_uses_the_fast_options(self, claude_config):

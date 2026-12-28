@@ -882,6 +882,25 @@ class TestBridgeRobustness:
                 await bridge.get()
             assert await bridge.get() is client
 
+    @pytest.mark.asyncio
+    async def test_a_launch_that_fails_after_its_caller_gave_up_is_tried_again(self, tmp_path):
+        bridge = _backend(tmp_path)._bridge
+        client, fail = MagicMock(_owned_bridge=None), asyncio.Event()
+
+        async def launch():
+            if fail.is_set():
+                return client
+            await fail.wait()
+            raise RuntimeError("no start")
+
+        with patch.object(bridge, "launch", side_effect=launch) as launches:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(bridge.get(), 0.01)
+            fail.set()
+            await asyncio.sleep(0.01)
+            assert await bridge.get() is client
+        assert launches.call_count == 2
+
     def test_timeout_is_not_a_dead_bridge(self):
         from memclaw.backends.cursor.bridge import bridge_failed
 

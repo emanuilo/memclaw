@@ -85,13 +85,16 @@ class CursorBridge:
         running with nobody to close it: the next caller picks it up."""
         if self._launching is None:
             self._launching = asyncio.create_task(self.launch())
-        try:
-            client = await asyncio.shield(self._launching)
-        except Exception:
-            self._launching = None
-            raise
+            self._launching.add_done_callback(self._forget_failed_launch)
+        client = await asyncio.shield(self._launching)
         self._launching = None
         return client
+
+    def _forget_failed_launch(self, launch: asyncio.Task) -> None:
+        """Let the next caller start a new bridge, also when nobody was
+        waiting for this one any more."""
+        if launch.cancelled() or launch.exception() is not None:
+            self._launching = None
 
     async def close(self) -> None:
         """Shut the bridge down, also one that is still starting."""
