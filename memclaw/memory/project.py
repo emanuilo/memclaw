@@ -19,11 +19,11 @@ def project_name(folder: Path) -> str | None:
     """The name of *folder*'s repository, safe for a tag: from its `origin`
     address or, without one, from the main checkout's folder. None outside a
     repository."""
-    git_dir = _git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    git_dir = _git(folder, "rev-parse", "--git-common-dir")  # may be relative to the folder
     if not git_dir:
         return None
     origin = _git(folder, "config", "--get", "remote.origin.url")
-    return _tag_safe(_last_part(origin)) or _tag_safe(_repository_folder(Path(git_dir)))
+    return _tag_safe(_last_part(origin)) or _tag_safe(_repository_folder((folder / git_dir).resolve()))
 
 
 def entry_project(entry: str) -> str | None:
@@ -32,7 +32,7 @@ def entry_project(entry: str) -> str | None:
     if last_line.startswith("Tags: "):
         for tag in last_line.removeprefix("Tags: ").split(", "):
             if tag.startswith(_PROJECT_TAG):
-                return tag.removeprefix(_PROJECT_TAG)
+                return _tag_safe(tag.removeprefix(_PROJECT_TAG))
     return None
 
 

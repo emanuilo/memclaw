@@ -153,3 +153,12 @@ def test_an_entry_keeps_its_project_when_its_text_has_a_rule(tmp_path: Path):
 
     assert [entry_project(entry) for entry in entries] == ["atlas", None, None]
     assert "Before" in entries[0] and "after" in entries[0]
+
+
+def test_text_typed_between_entries_doesnt_join_them():
+    """The first note would get the second one's project."""
+    entries = split_entries(
+        "# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nPrefers tea\n\n---\nBought milk\n"
+        "\n## 14:00 - Note\n\nA step\n\nTags: project:other\n\n---\n")
+    assert [entry_project(entry) for entry in entries] == [None, "other"]
+    assert "Prefers tea" in entries[0] and "Bought milk" in entries[0]

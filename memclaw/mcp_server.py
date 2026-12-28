@@ -109,6 +109,9 @@ _SAVE = Tool(
 
 def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
     """The MCP server over *vault*; without `memory_save` if *read_only*."""
+    # The client starts this process in the session's folder. Looked up now:
+    # a worktree can be removed before its session ends.
+    project = project_name(Path.cwd())
     server = Server("memclaw", version=__version__, instructions=_INSTRUCTIONS)
     tools = [_SEARCH, _READ] if read_only else [_SEARCH, _READ, _SAVE]
     offered = {tool.name for tool in tools}
@@ -129,9 +132,8 @@ def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
         elif name == _READ.name:
             text = _read(vault, arguments["path"])
         else:
-            # The client starts this process in the session's folder.
-            project = project_name(Path.cwd()) if arguments["about"] == "project" else None
-            tags = with_project(arguments.get("tags", []), project)
+            about = project if arguments["about"] == "project" else None
+            tags = with_project(arguments.get("tags", []), about)
             text = await _save(vault, arguments["content"], [*tags, _client_tag(server)])
         return [TextContent(type="text", text=text)]
 

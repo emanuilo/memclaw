@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from memclaw.memory import project_name
+from memclaw.memory import entry_project, project_name
 
 
 def _git(folder: Path, *arguments: str) -> None:
@@ -52,3 +52,7 @@ def test_no_project_outside_a_repository_or_without_git(tmp_path, monkeypatch):
     assert project_name(tmp_path / "missing") is None
     monkeypatch.setenv("PATH", "")
     assert project_name(tmp_path) is None
+
+
+def test_a_project_written_by_hand_is_matched_by_its_name():
+    assert entry_project("Launch moved\n\nTags: plan, project:Atlas App") == "atlas-app"

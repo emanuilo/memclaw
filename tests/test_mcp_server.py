@@ -187,6 +187,7 @@ async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.chdir(repo)
     async with _connect(vault) as session:
+        repo.rename(tmp_path / "removed")  # the session outlives its worktree
         await _call(session, "memory_save", about="project", content="Run make first", tags=["a, project:evil"])
         await _call(session, "memory_save", about="user", content="Prefers tea", tags=["Project:evil"])
         assert "Run make first" in await _call(session, "memory_search", query="make")

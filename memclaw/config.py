@@ -350,6 +350,12 @@ def own_environment() -> dict[str, str]:
     return env | {_MEMORY_DIR.env: vault} if vault else env
 
 
+def claude_code_folder() -> str | None:
+    """Where the Claude Code session that runs a hook was started. It stays
+    the same when the session changes folder."""
+    return os.environ.get("CLAUDE_PROJECT_DIR")
+
+
 def use_own_environment() -> None:
     """Make `own_environment()` this process's, for all it does and starts."""
     env = own_environment()

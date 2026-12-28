@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 from loguru import logger
 
-from .config import MemclawConfig, own_environment, reload_env_file
+from .config import MemclawConfig, claude_code_folder, own_environment, reload_env_file
 from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
@@ -115,7 +115,9 @@ def _session(tool: str, hook_input: str) -> _Session:
     """The session in the tool's JSON input; its id is safe as a file name."""
     fields = json.loads(hook_input or "{}")
     session_id = re.sub(r"[^\w-]", "", str(fields.get("session_id", "")))[:80]
-    return _Session(tool, session_id, Path(fields.get("cwd") or "."))
+    # The folder `memclaw mcp` was started in, so both name the same project.
+    folder = (claude_code_folder() if tool == "claude-code" else None) or fields.get("cwd")
+    return _Session(tool, session_id, Path(folder or "."))
 
 
 def _answer(event: str, text: str) -> dict:

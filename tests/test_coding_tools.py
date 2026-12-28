@@ -30,6 +30,7 @@ def vault(tmp_path: Path, monkeypatch) -> MemclawConfig:
     """The vault the hooks use; the user's own settings are out of reach."""
     monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "missing.env")
     monkeypatch.setenv("MEMCLAW_MEMORY_DIR", str(tmp_path / "vault"))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
     return MemclawConfig()
 
 
@@ -122,6 +123,15 @@ def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_pa
     assert "Prefers tea" in in_atlas and "Atlas needs make" in in_atlas
     assert "Prefers tea" in elsewhere and "Atlas needs make" not in elsewhere
     assert "step" not in in_atlas + elsewhere and "Older entries" not in in_atlas + elsewhere
+
+
+def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monkeypatch):
+    """`memclaw mcp` saves under that one, also after the session changes folder."""
+    repo = tmp_path / "atlas"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _note(vault, TODAY, "Atlas needs make\n\nTags: project:atlas, via:claude-code")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    assert "Atlas needs make" in hook("recent-notes", cwd="/")
 
 
 def test_a_new_vault_gets_only_the_rules(hook):

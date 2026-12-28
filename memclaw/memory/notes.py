@@ -6,14 +6,18 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
-# "---" ends an entry only if a new one or nothing follows: the text of an
-# entry may contain one too. The first saves of a day can each add a title.
-_ENTRY_END = re.compile(r"\n---\n(?=\s*(?:# .+\s+)?## \d\d:\d\d - |\s*\Z)")
+# Every entry starts with such a heading, as `MemoryStore.save` writes it. A
+# "---" doesn't tell entries apart: the text of one may contain it too.
+_ENTRY_START = re.compile(r"^(?=## \d\d:\d\d - \w+$)", re.MULTILINE)
+# The first saves of a day can each add the title.
+_TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
 
 
 def split_entries(daily_text: str) -> list[str]:
     """The entries of a daily file, oldest first."""
-    return [entry.strip() for entry in _ENTRY_END.split(daily_text) if entry.strip()]
+    blocks = _ENTRY_START.split(_TITLE.sub("", daily_text))
+    entries = (f"{block.strip()}\n".removesuffix("\n---\n").strip() for block in blocks)
+    return [entry for entry in entries if entry]
 
 
 class MemoryStore:

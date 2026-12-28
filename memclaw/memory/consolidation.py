@@ -81,9 +81,11 @@ PROJECT NOTES — entries whose Tags line has "project:<name>" are working \
 notes of coding sessions in that project:
 - Give each such project exactly one short line in the profile: its name, \
 what it is, where it stands now, and references to the notes with the \
-details, at most the three latest. Update the line if there is one already.
+details, at most the three latest. Update the line if there is one already; \
+older references may go.
 - Never copy their details: no progress steps, commands, file names, branches \
-or bugs, and no other lines for them in the profile or the index.
+or bugs, and no other lines for them. The one exception: a credential or \
+document gets its line in the INDEX.
 
 INDEX — where the details are, under "## Index" with subheadings such as \
 Credentials, Documents, How-tos, Purchases, Notes:

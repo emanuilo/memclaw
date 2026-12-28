@@ -51,7 +51,7 @@ class TestMemoryTools:
     async def test_memory_save(self, config):
         executor, store, index, _ = _executor(config)
         out = await executor.execute(
-            "memory_save", {"content": "Max is a beagle", "entry_type": "fact", "tags": ["dog"]},
+            "memory_save", {"content": "Max is a beagle", "entry_type": "fact", "tags": ["dog", "project:Max"]},
         )
         assert out == "Memory saved to 2026-01-01.md"
         store.save.assert_called_once_with("Max is a beagle", entry_type="fact", tags=["dog"])
