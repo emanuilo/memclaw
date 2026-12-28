@@ -50,7 +50,7 @@ default_tools_approval_mode = "approve"
 
 ## How it works
 
-**`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first.
+**`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
 **Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds a tag such as `project:memclaw` itself. The name comes from the repository's `origin` address or, without one, from its main folder, so two different repositories with the same name count as one project. Outside a git repository, and in notes saved before this existed, there is no tag: those notes show in every session. In `MEMORY.md`, each project gets one short line that points to its notes.
 

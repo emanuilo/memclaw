@@ -213,6 +213,16 @@ class TestMessage:
         assert _consolidated_through(cfg) == "2025-03-01"
 
     @pytest.mark.asyncio
+    async def test_on_an_oversized_day_project_notes_give_way(self, cfg, fake_backend, consolidator):
+        fake_backend.one_shot_response = VALID
+        step = "## 09:00 - Note\n\nstep " + "x" * 9000 + "\n\nTags: project:atlas, via:codex\n\n---\n"
+        _daily(cfg, date(2025, 3, 1), step * 12 + "## 22:00 - Note\n\nPrefers tea\n\nTags: via:codex\n\n---\n")
+        await consolidator.consolidate(force=True)
+        sent = fake_backend.one_shot_calls[0]["user"]
+        assert "Prefers tea" in sent and sent.count("Tags: project:atlas") == 12
+        assert len(sent) < BUDGET
+
+    @pytest.mark.asyncio
     async def test_consolidation_is_told_todays_date(self, cfg, fake_backend, consolidator):
         fake_backend.one_shot_response = VALID
         _daily(cfg, date(2025, 3, 1), "note")

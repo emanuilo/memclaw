@@ -215,6 +215,13 @@ async def test_a_repository_created_during_the_session_counts(vault, tmp_path, m
 
 
 @pytest.mark.asyncio
+async def test_the_server_starts_in_a_folder_it_may_not_read(vault):
+    with patch("memclaw.mcp_server.Path.cwd", side_effect=PermissionError):
+        async with _connect(vault) as session:
+            await _call(session, "memory_save", about="project", content="A fact")
+
+
+@pytest.mark.asyncio
 async def test_blank_or_huge_content_is_not_saved(vault):
     async with _connect(vault) as session:
         await _call_error(session, "memory_save", about="user", content=" \n")

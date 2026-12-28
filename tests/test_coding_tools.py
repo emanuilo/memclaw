@@ -125,6 +125,18 @@ def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_pa
     assert "step" not in in_atlas + elsewhere and "Older entries" not in in_atlas + elsewhere
 
 
+def test_the_projects_own_notes_dont_push_out_personal_ones(vault, hook, tmp_path):
+    repo = tmp_path / "atlas"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _note(vault, TODAY, "Prefers tea", *(
+        f"step {n} " + "x" * 1000 + "\n\nTags: project:atlas, via:codex" for n in range(20)))
+
+    text = hook("recent-notes", cwd=str(repo))
+
+    assert text.index("Prefers tea") < text.index("step 18 ") < text.index("step 19 ")
+    assert "step 0 " not in text and "Older entries are left out" in text and len(text) <= CLAUDE_LIMIT
+
+
 def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monkeypatch):
     """`memclaw mcp` saves under that one, also after the session changes folder."""
     repo = tmp_path / "atlas"

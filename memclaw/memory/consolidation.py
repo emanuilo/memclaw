@@ -26,7 +26,8 @@ from ..config import MemclawConfig
 from ..history import save_copy
 from .index import MemoryIndex
 from .lock import file_lock
-from .notes import MemoryStore
+from .notes import MemoryStore, split_entries
+from .project import entry_project, with_project
 from .refs import check_references
 
 # After a failed consolidation, wait this long before trying again rather
@@ -38,6 +39,10 @@ _HISTORY_KEEP = 60
 
 # Daily-file text sent to one consolidation call (~20k tokens).
 _CONSOLIDATION_BUDGET_CHARS = 80000
+
+# Of a project note, on a day over that budget: MEMORY.md gets one line per
+# project, so the start is enough.
+_PROJECT_NOTE_CHARS = 500
 
 # A reply wrapped in a ```markdown fence despite the instructions.
 _FENCED_RE = re.compile(r"^```[\w-]*\n(.*?)\n?```$", re.DOTALL)
@@ -134,6 +139,23 @@ the profile or the index.
 - Aim for about 6,000 characters in total.
 - Output only the MEMORY.md content: no preamble, no code fences.
 """
+
+
+def _shortened(daily_text: str, budget: int) -> str:
+    """A day's entries cut to *budget*: project notes are shortened, and are
+    the first left out; then the oldest are."""
+    entries: list[tuple[bool, int, str]] = []
+    for number, entry in enumerate(split_entries(daily_text)):
+        project = entry_project(entry)
+        if project and len(entry) > _PROJECT_NOTE_CHARS:
+            entry = f"{entry[:_PROJECT_NOTE_CHARS]} [...]\n\nTags: {with_project([], project)[0]}"
+        entries.append((project is None, number, entry))
+    kept: list[tuple[int, str]] = []
+    for _about_user, number, entry in sorted(entries, reverse=True):
+        text = f"{entry}\n\n---\n\n"[:budget]
+        budget -= len(text)
+        kept.append((number, text))
+    return "".join(text for _, text in sorted(kept))
 
 
 class OneShotBackend(Protocol):
@@ -312,7 +334,7 @@ class Consolidator:
     def _daily_text(self, files: list[Path]) -> tuple[str, list[Path]]:
         """The daily files to send, and which ones that covers: whole files,
         oldest first, up to the budget; the rest wait for the next run. A
-        single file over the budget is sent truncated, or it would block
+        single file over the budget is sent shortened, or it would block
         consolidation forever."""
         parts: list[str] = []
         included: list[Path] = []
@@ -322,7 +344,9 @@ class Consolidator:
             part = f"\n### {path.stem}\n\n{content}" if content.strip() else ""
             if total + len(part) > _CONSOLIDATION_BUDGET_CHARS:
                 if not included:
-                    parts.append(part[:_CONSOLIDATION_BUDGET_CHARS])
+                    logger.warning("{day} is too long to consolidate in full", day=path.stem)
+                    heading = f"\n### {path.stem}\n\n"
+                    parts.append(heading + _shortened(content, _CONSOLIDATION_BUDGET_CHARS - len(heading)))
                     included.append(path)
                 break
             if part:

@@ -152,22 +152,38 @@ def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     those about the user or the session's project."""
     from .memory import entry_project, project_name, split_entries
 
-    shown = (None, project_name(session.folder))
-    entries: list[str] = []
+    project = project_name(session.folder)
+    entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
     space = _MAX_CONTEXT_CHARS - len(_SAVE_RULES) - 300  # 300: the heading below
     for path in reversed(_waiting_notes(config)):
         for entry in reversed(split_entries(path.read_text())):
-            if entry_project(entry) not in shown:
+            about = entry_project(entry)
+            if about not in (None, project):
                 continue
             text = f"[memory/{path.name}]\n{entry}"
             if len(text) > _MAX_ENTRY_CHARS:
                 text = text[:_MAX_ENTRY_CHARS] + " [...] (cut: open the note for the rest)"
-            if len(text) > space:
-                entries.append("(Older entries are left out: memory_search finds them.)")
-                return _with_rules(entries)
-            space -= len(text) + 2
-            entries.append(text)
-    return _with_rules(entries)
+            entries.append((text, about is None))
+    shown = _fitting(entries, space)
+    if len(shown) < len(entries):
+        shown.append("(Older entries are left out: memory_search finds them.)")
+    return _with_rules(shown)
+
+
+def _fitting(entries: list[tuple[str, bool]], space: int) -> list[str]:
+    """The newest entries that fit in *space*. Those about the user get half
+    of it first, so a busy day in the project can't push them all out."""
+    sizes = [len(text) + 2 for text, _ in entries]
+    about_user = [n for n, (_, personal) in enumerate(entries) if personal]
+    chosen: set[int] = set()
+    for candidates, limit in ((about_user, space // 2), (range(len(entries)), space)):
+        for n in candidates:
+            if n in chosen:
+                continue
+            if sum(sizes[c] for c in chosen) + sizes[n] > limit:
+                break
+            chosen.add(n)
+    return [entries[n][0] for n in sorted(chosen)]
 
 
 def _with_rules(newest_first: list[str]) -> str:

@@ -28,9 +28,13 @@ def project_name(folder: Path) -> str | None:
 
 def entry_project(entry: str) -> str | None:
     """The project an entry is about; None if it isn't about one."""
-    last_line = entry.rstrip().rpartition("\n")[2]
-    if last_line.startswith("Tags: "):
-        for tag in last_line.removeprefix("Tags: ").split(", "):
+    lines = entry.rstrip().split("\n")
+    # Its own tags are on the last line, or higher if the user typed below
+    # them: over MCP they always include "via:".
+    saved_tags = [line for line in lines if line.startswith("Tags: ") and "via:" in line]
+    own = saved_tags[-1] if saved_tags else lines[-1]
+    if own.startswith("Tags: "):
+        for tag in own.removeprefix("Tags: ").split(", "):
             if tag.startswith(_PROJECT_TAG):
                 return _tag_safe(tag.removeprefix(_PROJECT_TAG))
     return None
@@ -63,7 +67,7 @@ def _git(folder: Path, *arguments: str) -> str:
     try:
         result = subprocess.run(
             ["git", "-C", str(folder), *arguments],
-            capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

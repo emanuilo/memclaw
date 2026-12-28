@@ -216,7 +216,7 @@ def _current_project() -> str | None:
     """The project of the session: the client starts this process in its folder."""
     try:
         return project_name(Path.cwd())
-    except FileNotFoundError:  # the folder was removed
+    except OSError:  # the folder was removed, or may not be read
         return None
 
 
