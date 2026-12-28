@@ -28,7 +28,7 @@ A personal memory assistant that lives in Telegram, WhatsApp, Slack or your term
 
 ## Quick Start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), an **OpenAI API key** (embeddings, voice, link summaries) and a **Claude subscription or Anthropic API key** (or a Cursor API key).
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a **Claude subscription or Anthropic API key** (or a Cursor API key). Memory search and voice transcription run on OpenAI (with an **OpenAI API key**) or on your computer, with no key; setup asks which.
 
 ```bash
 uv tool install memclaw
@@ -84,8 +84,8 @@ Memclaw is local-first, not offline. Here's exactly where your data goes:
 | Where | What |
 |-------|------|
 | **Your machine** (`~/.memclaw/`) | All memories as Markdown, the search index, reminders, conversation ids, and photos and PDFs sent via WhatsApp or Slack. Links are fetched from your machine. |
-| **OpenAI** | Memory text and messages for embeddings, voice messages for transcription, fetched page text for link summaries. |
-| **Anthropic** (or **Cursor**) | Your messages and photos, `MEMORY.md`, the matching memory snippets, notes the agent opens, and the past day's notes during consolidation. |
+| **OpenAI** | Memory text and messages for embeddings, voice messages for transcription, fetched page text for link summaries. **Nothing**, if you choose to run search and voice on your computer. |
+| **Anthropic** (or **Cursor**) | Your messages and photos, `MEMORY.md`, the matching memory snippets, notes the agent opens, and the past day's notes during consolidation. With local search and voice, also the text of links you send. |
 | **Your chat app** | The conversation itself, as with any bot. Telegram photos and PDFs stay on Telegram; Memclaw keeps a reference and a description. |
 
 Memclaw itself sends nothing anywhere else.

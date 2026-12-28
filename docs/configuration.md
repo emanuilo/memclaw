@@ -41,11 +41,23 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 - Requests bill per token against your Cursor plan (or pay-as-you-go overage rates once your plan limit is reached), and the cost is logged with each turn.
 - One Cursor SDK bridge process serves all chats, and each chat keeps one local Cursor agent open across turns. The agent stores its conversation under `~/.cursor` and is resumed after a restart.
 
+## Memory search and voice
+
+Search (embeddings) and voice transcription run in one of two places. The wizard asks; `memclaw configure` switches later.
+
+- **OpenAI** (default) — `text-embedding-3-small` and `whisper-1`, with your `OPENAI_API_KEY`. `gpt-6.1-terra` also summarizes the links you send.
+- **On this computer** (`SEARCH_VOICE_BACKEND=local`) — no OpenAI key. Two multilingual models are downloaded once from Hugging Face (about 1.4 GB) to `~/.memclaw/.models/` and run on the CPU: `bge-m3` for search and a compressed Whisper large-v3-turbo for voice. No other software is needed, but there are no builds of the libraries for Python 3.15, or for Python 3.14 on Intel Macs: setup only offers OpenAI there. Links aren't summarized first: the agent gets the page's text and writes the summary itself.
+
+A short voice message takes about 7 seconds on an Apple M1 (about 25 in Docker on the same machine), and about 1.7 GB of memory while it is transcribed. Your messages still go to the agent backend (Claude or Cursor) either way.
+
+After a switch, restart Memclaw if it is running. It embeds your notes, photos and PDFs again by itself; until that is done, search goes by keywords.
+
 ## Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `OPENAI_API_KEY` | Yes | Embeddings, link summaries and voice transcription |
+| `SEARCH_VOICE_BACKEND` | Optional | What runs memory search and voice transcription: `openai` (default) or `local` |
+| `OPENAI_API_KEY` | Unless `SEARCH_VOICE_BACKEND=local` | Embeddings, link summaries and voice transcription |
 | `CLAUDE_CODE_OAUTH_TOKEN` | One of these two | Claude subscription token from `claude setup-token` |
 | `ANTHROPIC_API_KEY` | One of these two | Anthropic API key (`sk-ant-…`), pay-as-you-go |
 | `CLAUDE_MODEL` | Optional | Claude model to run (defaults to `claude-sonnet-5-5`; also set by `/model`) |
@@ -76,6 +88,7 @@ Search and memory tuning (weights, decay, chunk sizes) is listed in the [Memory 
 ├── .history/              # MEMORY.md before each consolidation (last 60), AGENTS.md before its upgrade
 ├── AGENTS.md              # Persona + your saved preferences (yours to edit)
 ├── .agents-rules-moved    # Marker: old rules taken out of AGENTS.md (once)
+├── .models/               # Local search and voice models, if you use them (can be downloaded again)
 ├── memclaw.db             # SQLite index (embeddings + FTS5, images, reminders)
 ├── meta.json              # Consolidation progress
 ├── sessions.json          # Conversation session per chat

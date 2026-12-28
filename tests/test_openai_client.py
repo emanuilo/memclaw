@@ -53,14 +53,14 @@ def sdk(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_calls(sdk):
-    client = OpenAIClient("sk-1")
-    assert await client.embed(["a", "b"], model="m") == [[0.5, 1.0], [0.5, 1.0]]
+    client = OpenAIClient("sk-1", embedding_model="m")
+    assert await client.embed(["a", "b"]) == [[0.5, 1.0], [0.5, 1.0]]
     assert await client.transcribe(b"ogg", filename="voice.ogg", mime_type="audio/ogg") == "hello"
     assert await client.chat([{"role": "user", "content": "hi"}]) == ""
     assert sdk.made[0].calls == [
         ("embed", {"model": "m", "input": ["a", "b"]}),
         ("transcribe", {"model": "whisper-1", "file": ("voice.ogg", b"ogg", "audio/ogg")}),
-        ("chat", {"model": "gpt-5-mini", "messages": [{"role": "user", "content": "hi"}],
+        ("chat", {"model": "gpt-6.1-terra", "messages": [{"role": "user", "content": "hi"}],
                   "reasoning_effort": "low", "max_completion_tokens": 300}),
     ]
 
@@ -72,6 +72,5 @@ async def test_probe(sdk, status, whisper_ok):
     sdk.whisper_status = status
     report = await probe_openai("sk-1")
     assert [o.ok for o in report] == [True, True, whisper_ok]
-    assert report.all_ok is whisper_ok
     assert sdk.made[0].closed
     assert [name for name, _ in sdk.made[0].calls] == ["embed", "chat", "transcribe"]

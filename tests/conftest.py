@@ -36,9 +36,11 @@ class _FakeOpenAI:
 
 @pytest.fixture(autouse=True)
 def _offline_embeddings(request, monkeypatch):
-    """Unit tests never call OpenAI; tests/e2e uses the real API."""
+    """Unit tests never call OpenAI or run a local model, whatever the
+    developer's own settings; tests/e2e uses the real ones."""
     if f"{os.sep}e2e{os.sep}" in str(request.node.fspath):
         return
+    monkeypatch.delenv("SEARCH_VOICE_BACKEND", raising=False)
     monkeypatch.setattr("memclaw.openai_client.AsyncOpenAI", _FakeOpenAI)
 
 

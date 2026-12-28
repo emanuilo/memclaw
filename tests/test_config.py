@@ -58,6 +58,7 @@ def test_unset_settings_get_their_defaults(tmp_path: Path, clean_env):
     cfg = _cfg(tmp_path)
     assert (cfg.agent_backend, cfg.platform) == ("", "")
     assert cfg.openai == OpenAISettings(api_key="")
+    assert not cfg.uses_local_models
     assert cfg.claude == ClaudeSettings()
     assert cfg.claude.model == cfg.claude.effort == ""  # empty = the backend's built-in default
     assert cfg.cursor.mcp_http_port == 17373
@@ -67,9 +68,11 @@ def test_unset_settings_get_their_defaults(tmp_path: Path, clean_env):
 
 def test_every_setting_is_read_from_its_variable(tmp_path: Path, monkeypatch):
     for name in ENV_NAMES:
-        monkeypatch.setenv(name, "1234" if name == "MEMCLAW_MCP_PORT" else f"v-{name}")
+        monkeypatch.setenv(name, {
+            "MEMCLAW_MCP_PORT": "1234", "SEARCH_VOICE_BACKEND": "local"}.get(name, f"v-{name}"))
     cfg = _cfg(tmp_path)
     assert cfg.platform == "v-MEMCLAW_PLATFORM"
+    assert cfg.uses_local_models
     assert cfg.openai.api_key == "v-OPENAI_API_KEY"
     assert cfg.claude.oauth_token == "v-CLAUDE_CODE_OAUTH_TOKEN"
     assert cfg.claude.consolidation_effort == "v-CLAUDE_CONSOLIDATION_EFFORT"
@@ -202,6 +205,14 @@ def test_update_env_file_merges_and_drops(tmp_path: Path, monkeypatch):
     config.update_env_file({"CLAUDE_MODEL": "claude-haiku-4-5"}, drop_keys=["CLAUDE_EFFORT"])
 
     assert env_file.read_text() == "OPENAI_API_KEY=k\nCLAUDE_MODEL=claude-haiku-4-5\n"
+
+
+def test_search_voice_backend_is_checked(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SEARCH_VOICE_BACKEND", " Local ")
+    assert _cfg(tmp_path).uses_local_models
+    monkeypatch.setenv("SEARCH_VOICE_BACKEND", "ollama")
+    with pytest.raises(ValueError, match="SEARCH_VOICE_BACKEND must be openai or local, got 'ollama'"):
+        _cfg(tmp_path)
 
 
 # ── Every setting is listed where users look for it ─────────────────

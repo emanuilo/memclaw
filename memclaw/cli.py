@@ -14,7 +14,7 @@ from rich.panel import Panel
 from . import backends, bot
 from .config import MemclawConfig, reload_env_file
 from .memory import MemoryVault
-from .setup import needs_setup, print_logo, run_doctor, run_setup
+from .setup import ensure_local_models, needs_setup, print_logo, run_doctor, run_setup
 
 console = Console()
 
@@ -27,8 +27,13 @@ def _require_backend(config: MemclawConfig) -> None:
         raise SystemExit(1)
 
 
-def _require_openai(config: MemclawConfig) -> None:
-    bot.require_setting(config.openai.api_key, "OPENAI_API_KEY")
+def _require_search_voice(config: MemclawConfig) -> None:
+    """Exit with a helpful message unless memory search and voice can run:
+    with an OpenAI key, or the local models, downloaded here if missing."""
+    if not config.uses_local_models:
+        bot.require_setting(config.openai.api_key, "OPENAI_API_KEY")
+    elif not ensure_local_models(config, console):
+        raise SystemExit(1)
 
 
 def _config(ctx: click.Context) -> MemclawConfig:
@@ -59,7 +64,7 @@ def cli(ctx, memory_dir):
             ctx.obj["config"] = _config(ctx)
         config = ctx.obj["config"]
         _require_backend(config)
-        _require_openai(config)
+        _require_search_voice(config)
         bot.chosen_platform(config).run(config)
 
 
@@ -69,7 +74,7 @@ def cli(ctx, memory_dir):
 def save(ctx, content):
     """Save a memory directly (no agent needed)."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
+    _require_search_voice(config)
     with MemoryVault(config) as vault:
         file_path = asyncio.run(vault.save(content))
     console.print(f"[green]✓[/green] Memory saved to [bold]{file_path.name}[/bold]")
@@ -82,7 +87,7 @@ def save(ctx, content):
 def search(ctx, query_text, limit):
     """Search your memories (no agent needed)."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
+    _require_search_voice(config)
     with MemoryVault(config) as vault:
         results = asyncio.run(vault.search(query_text, limit=limit))
 
@@ -106,7 +111,7 @@ def consolidate(ctx, since_date):
     """Consolidate daily memory files into MEMORY.md."""
     config: MemclawConfig = ctx.obj["config"]
     _require_backend(config)
-    _require_openai(config)
+    _require_search_voice(config)
 
     since = None
     if since_date:
@@ -135,7 +140,7 @@ def consolidate(ctx, since_date):
 def rebuild_index(ctx):
     """Rebuild the search index from all memory files."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
+    _require_search_voice(config)
     with MemoryVault(config) as vault:
         changed, stats = asyncio.run(vault.reindex())
 
@@ -175,8 +180,8 @@ def configure(ctx):
 @cli.command()
 @click.pass_context
 def doctor(ctx):
-    """Check that your OpenAI key can reach every model Memclaw uses."""
+    """Check that memory search and voice transcription work."""
     config: MemclawConfig = ctx.obj["config"]
-    _require_openai(config)
-    if not run_doctor(config.openai.api_key, console):
+    _require_search_voice(config)
+    if not run_doctor(config, console):
         raise SystemExit(1)

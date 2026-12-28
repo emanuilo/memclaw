@@ -1,9 +1,10 @@
 """The one module that talks to OpenAI.
 
+Unless memory search and voice run on this computer (memclaw.local_models),
 Memclaw uses three OpenAI capabilities:
 
   - embeddings (text-embedding-3-small) — search/storage
-  - chat (gpt-5-mini)                   — link summarization
+  - chat (gpt-6.1-terra)                   — link summarization
   - audio.transcriptions (whisper-1)    — voice messages
 
 Everything else calls `OpenAIClient`. A brand-new project on the OpenAI
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 
 from openai import AsyncOpenAI
 
-CHAT_MODEL = "gpt-5-mini"
+CHAT_MODEL = "gpt-6.1-terra"
 EMBEDDING_MODEL = "text-embedding-3-small"
 WHISPER_MODEL = "whisper-1"
 
@@ -27,12 +28,13 @@ WHISPER_MODEL = "whisper-1"
 class OpenAIClient:
     """The OpenAI calls Memclaw makes. Errors from the SDK are raised as is."""
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, *, embedding_model: str = EMBEDDING_MODEL):
         self._sdk = AsyncOpenAI(api_key=api_key)
+        self.embedding_model = embedding_model
 
-    async def embed(self, texts: list[str], *, model: str = EMBEDDING_MODEL) -> list[list[float]]:
+    async def embed(self, texts: list[str]) -> list[list[float]]:
         """One embedding vector per text, in order."""
-        response = await self._sdk.embeddings.create(model=model, input=texts)
+        response = await self._sdk.embeddings.create(model=self.embedding_model, input=texts)
         return [item.embedding for item in response.data]
 
     async def transcribe(self, audio: bytes, *, filename: str, mime_type: str) -> str:
@@ -70,24 +72,8 @@ class ProbeOutcome:
     error: str | None = None
 
 
-@dataclass
-class ProbeReport:
-    embedding: ProbeOutcome
-    chat: ProbeOutcome
-    whisper: ProbeOutcome
-
-    @property
-    def all_ok(self) -> bool:
-        return self.embedding.ok and self.chat.ok and self.whisper.ok
-
-    def __iter__(self):
-        yield self.embedding
-        yield self.chat
-        yield self.whisper
-
-
-def _silent_wav(seconds: float = 0.5, rate: int = 8000) -> bytes:
-    """Build a minimal silent WAV (8-bit PCM, mono) for the whisper probe."""
+def silent_wav(seconds: float = 0.5, rate: int = 8000) -> bytes:
+    """Build a minimal silent WAV (8-bit PCM, mono) to probe transcription with."""
     n = int(seconds * rate)
     data = b"\x80" * n  # 8-bit unsigned silence is centered at 128
     header = b"RIFF" + struct.pack("<I", 36 + n) + b"WAVE"
@@ -126,7 +112,7 @@ async def _probe_whisper(client: OpenAIClient) -> ProbeOutcome:
       - Anything else  → treat as failure and surface the error.
     """
     try:
-        await client.transcribe(_silent_wav(), filename="probe.wav", mime_type="audio/wav")
+        await client.transcribe(silent_wav(), filename="probe.wav", mime_type="audio/wav")
         return ProbeOutcome("Audio (voice messages)", WHISPER_MODEL, True)
     except Exception as exc:
         status = getattr(exc, "status_code", None) or getattr(
@@ -139,12 +125,13 @@ async def _probe_whisper(client: OpenAIClient) -> ProbeOutcome:
         return ProbeOutcome("Audio (voice messages)", WHISPER_MODEL, False, _short(exc))
 
 
-async def probe_openai(api_key: str) -> ProbeReport:
+async def probe_openai(api_key: str) -> list[ProbeOutcome]:
     client = OpenAIClient(api_key)
     try:
-        embedding = await _probe_embedding(client)
-        chat = await _probe_chat(client)
-        whisper = await _probe_whisper(client)
+        return [
+            await _probe_embedding(client),
+            await _probe_chat(client),
+            await _probe_whisper(client),
+        ]
     finally:
         await client.close()
-    return ProbeReport(embedding=embedding, chat=chat, whisper=whisper)

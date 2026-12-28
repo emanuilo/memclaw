@@ -232,7 +232,7 @@ async def test_context_survives_embedding_failure(vault, monkeypatch):
     """If OpenAI is unreachable, the per-turn context still builds (without
     memories) instead of failing the whole message."""
     agent = MemclawAgent(vault, backend=_NoBackend())
-    monkeypatch.setattr(agent.index, "_openai", OpenAIClient("sk-invalid"))
+    monkeypatch.setattr(agent.index, "_models", OpenAIClient("sk-invalid"))
     context = await agent.build_context("hello there")
     assert context.startswith("<context>") and context.endswith("</context>")
     agent._close_sync_only()

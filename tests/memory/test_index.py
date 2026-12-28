@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
-from memclaw.memory import MemoryIndex, PdfMeta
+from memclaw.memory import HybridSearch, MemoryIndex, MemoryVault, PdfMeta
+from memclaw.openai_client import OpenAIClient
 
 
 @pytest.fixture
@@ -51,9 +52,8 @@ class TestEmbeddingCacheBehavior:
         fake_emb = np.random.randn(1536).astype(np.float32)
         vectors = [fake_emb.tolist()]
 
-        with patch.object(idx, "_openai") as mock_openai:
+        with patch.object(idx, "_models", OpenAIClient("k")) as mock_openai:
             mock_openai.embed = AsyncMock(return_value=vectors)
-            idx._openai = mock_openai
 
             result = await idx.get_embeddings(["hello world"])
             assert len(result) == 1
@@ -74,9 +74,8 @@ class TestEmbeddingCacheBehavior:
         )
         idx.db.commit()
 
-        with patch.object(idx, "_openai") as mock_openai:
+        with patch.object(idx, "_models", OpenAIClient("k")) as mock_openai:
             mock_openai.embed = AsyncMock()
-            idx._openai = mock_openai
 
             result = await idx.get_embeddings([text])
             assert len(result) == 1
@@ -101,9 +100,8 @@ class TestEmbeddingCacheBehavior:
         new_emb = np.random.randn(1536).astype(np.float32)
         vectors = [new_emb.tolist()]
 
-        with patch.object(idx, "_openai") as mock_openai:
+        with patch.object(idx, "_models", OpenAIClient("k")) as mock_openai:
             mock_openai.embed = AsyncMock(return_value=vectors)
-            idx._openai = mock_openai
 
             await idx.get_embeddings([text])
             # API should have been called because model doesn't match
@@ -126,9 +124,8 @@ class TestEmbeddingCacheBehavior:
         uncached_emb = np.random.randn(1536).astype(np.float32)
         vectors = [uncached_emb.tolist()]
 
-        with patch.object(idx, "_openai") as mock_openai:
+        with patch.object(idx, "_models", OpenAIClient("k")) as mock_openai:
             mock_openai.embed = AsyncMock(return_value=vectors)
-            idx._openai = mock_openai
 
             result = await idx.get_embeddings([cached_text, uncached_text])
             assert len(result) == 2
@@ -270,12 +267,12 @@ class TestSearchQueries:
     @pytest.mark.asyncio
     async def test_chunks_and_their_embeddings(self, cfg: MemclawConfig, idx: MemoryIndex):
         assert idx.embeddings_version() == (0, 0)
-        assert idx.chunk_embeddings() == []
+        assert idx.chunk_embeddings(1536) == []
         path = cfg.memory_subdir / "2026-01-01.md"
         path.write_text("## 10:00 - Note\n\nmy dog is called Max\n\n---\n")
         await idx.index_file(path)
 
-        [(chunk_id, emb)] = idx.chunk_embeddings()
+        [(chunk_id, emb)] = idx.chunk_embeddings(1536)
         assert idx.embeddings_version() == (1, chunk_id)
         assert emb.dtype == np.float32
         chunk = idx.get_chunk(chunk_id)
@@ -294,3 +291,173 @@ class TestSearchQueries:
 
     def test_a_malformed_keyword_query_finds_nothing(self, idx: MemoryIndex):
         assert idx.keyword_matches('"unterminated', limit=5) == []
+
+
+class _LocalStandIn:
+    """A local model's stand-in: other vector size, call log."""
+
+    embedding_model = "local-model"
+
+    def __init__(self):
+        self.texts: list[str] = []
+        self.down = False
+
+    async def embed(self, texts):
+        if self.down:
+            raise RuntimeError("not downloaded")
+        self.texts += texts
+        return [[float(len(t)), 1.0, 0.5] for t in texts]
+
+
+class TestModelSwitch:
+    """Going from OpenAI to local models (or back) re-embeds everything."""
+
+    async def _switched(self, cfg: MemclawConfig) -> tuple[MemoryIndex, _LocalStandIn]:
+        cfg.daily_file().write_text("the spare key is under the flowerpot")
+        old = MemoryIndex(cfg)
+        await old.sync()
+        await old.media.store("slack", "/f.pdf", "the lease")
+        assert not old.needs_embedding()
+        old.close()
+        index, local = MemoryIndex(cfg), _LocalStandIn()
+        index._models = local
+        return index, local
+
+    @pytest.mark.asyncio
+    async def test_sync_re_embeds_unchanged_notes_and_media(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        assert index.needs_embedding()
+        assert await index.sync() is True
+        assert "the spare key is under the flowerpot" in local.texts
+        assert "the lease" in local.texts
+        assert len(index.chunk_embeddings(3)) == index.get_stats()["chunks"]
+        assert index.media.search(await index.get_embedding("lease"))[0]["media_ref"] == "/f.pdf"
+        assert local.texts[-1] == "lease"
+        assert not index.needs_embedding()
+        assert await index.sync() is False
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_switching_back_uses_the_cache(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        await index.sync()
+        embedded = len(local.texts)
+        other = _LocalStandIn()
+        other.embedding_model = "another-model"
+        index._models = other
+        await index.sync()
+        assert other.texts
+        index._models = local
+        await index.sync()
+        assert len(local.texts) == embedded
+        assert not index.needs_embedding()
+        index.close()
+
+    def test_a_cache_of_one_model_is_kept(self, cfg: MemclawConfig):
+        """Up to 3.1 the cache's key was the text alone."""
+        db = sqlite3.connect(cfg.db_path)
+        db.execute("""CREATE TABLE embedding_cache (content_hash TEXT PRIMARY KEY,
+            embedding BLOB NOT NULL, model TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+        db.execute("INSERT INTO embedding_cache (content_hash, embedding, model) VALUES ('h', x'00', 'a')")
+        db.commit()
+        db.close()
+        for _ in range(2):  # the second time there is nothing to migrate
+            index = MemoryIndex(cfg)
+            index.db.execute(
+                "INSERT OR REPLACE INTO embedding_cache (content_hash, embedding, model) VALUES ('h', x'01', 'b')")
+            index.db.commit()
+            rows = index.db.execute("SELECT content_hash, model FROM embedding_cache ORDER BY model").fetchall()
+            assert rows == [("h", "a"), ("h", "b")]
+            index.close()
+
+    def test_a_failed_cache_migration_changes_nothing(self, cfg: MemclawConfig):
+        db = sqlite3.connect(cfg.db_path)
+        db.execute("CREATE TABLE embedding_cache (content_hash TEXT PRIMARY KEY, embedding BLOB, model TEXT, created_at TEXT)")
+        db.execute("INSERT INTO embedding_cache VALUES ('h', NULL, 'a', 'now')")  # the new table takes no NULL
+        db.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            MemoryIndex(cfg)
+        assert db.execute("SELECT content_hash FROM embedding_cache").fetchall() == [("h",)]
+        assert db.execute("SELECT name FROM sqlite_master WHERE name LIKE '%_old'").fetchall() == []
+        db.close()
+
+    @pytest.mark.asyncio
+    async def test_keyword_search_works_before_the_sync(self, cfg: MemclawConfig):
+        index, _ = await self._switched(cfg)
+        [hit, *_] = await HybridSearch(cfg, index).search("flowerpot")
+        assert (hit.match_type, "flowerpot" in hit.content) == ("keyword", True)
+        assert await HybridSearch(cfg, index).search_media("lease") == []
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_a_sync_that_failed_halfway_is_finished_by_the_next(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        local.down = True
+        with pytest.raises(RuntimeError):
+            await index.sync()
+        assert index.keyword_matches("flowerpot", None)
+        local.down = False
+        await index.sync()
+        assert not index.needs_embedding()
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_vectors_added_later_by_the_old_model_are_repaired(self, cfg: MemclawConfig):
+        """A bot still running on the old settings saves a note and a photo."""
+        index, _ = await self._switched(cfg)
+        await index.sync()
+        old = MemoryIndex.serialize_embedding(np.ones(1536))
+        index.db.execute("UPDATE chunks SET embedding = ? WHERE content LIKE '%flowerpot%'", (old,))
+        index.db.execute("UPDATE media SET embedding = ?", (old,))
+        assert await HybridSearch(cfg, index).search("flowerpot")  # doesn't raise
+        assert await HybridSearch(cfg, index).search_media("lease") == []
+        await index.sync()
+        assert len(index.chunk_embeddings(3)) == index.get_stats()["chunks"]
+        assert len(await HybridSearch(cfg, index).search_media("lease")) == 1
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_one_bad_note_does_not_stop_the_others(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        (cfg.memory_dir / "a.md").write_text("too long")
+        embed = local.embed
+
+        async def _reject_long(texts):
+            if any("too long" in t for t in texts):
+                raise ValueError("maximum context length")
+            return await embed(texts)
+
+        local.embed = _reject_long
+        with pytest.raises(ValueError, match="maximum context length"):
+            await index.sync()
+        assert "the spare key is under the flowerpot" in local.texts
+        assert "the lease" in local.texts
+        index.close()
+
+    @pytest.mark.asyncio
+    async def test_an_outage_is_not_tried_for_every_note(self, cfg: MemclawConfig, idx: MemoryIndex):
+        for n in range(9):
+            (cfg.memory_dir / f"{n}.md").write_text(f"note {n}")
+        idx.get_embeddings = AsyncMock(side_effect=RuntimeError("OpenAI down"))
+        with pytest.raises(RuntimeError, match="OpenAI down"):
+            await idx.sync()
+        assert idx.get_embeddings.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_the_search_command_re_embeds_first(self, cfg: MemclawConfig):
+        index, local = await self._switched(cfg)
+        index.close()
+        with MemoryVault(cfg) as vault:
+            vault.index._models = local
+            hits = await vault.search("flowerpot", limit=5)
+            assert not vault.index.needs_embedding()
+        assert "hybrid" in {hit.match_type for hit in hits}
+
+    @pytest.mark.asyncio
+    async def test_a_database_from_before_the_switch_existed_is_kept(self, cfg: MemclawConfig, idx: MemoryIndex):
+        """No recorded model means OpenAI's: upgrading re-embeds nothing."""
+        cfg.daily_file().write_text("a note")
+        await idx.sync()
+        assert idx.db.execute("SELECT COUNT(*) FROM index_meta").fetchone() == (0,)
+        assert not idx.needs_embedding()
