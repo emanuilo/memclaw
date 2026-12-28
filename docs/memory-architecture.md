@@ -56,7 +56,7 @@ The file from before goes to `.history/`. Then a hidden marker, `.agents-rules-m
 Everything that changes per turn goes at the **top of the user message**, in a compact `<context>` block:
 
 - The current local date and time (used for dates and reminders).
-- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 500 characters. MEMORY.md is left out of this search, before the top results are picked, since it's already in the system prompt; `memory_search` and `memclaw search` still return it. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message. The system prompt tells the agent that these are partial: it searches with `memory_search` unless they clearly hold the whole answer, and always for counts, order in time and current facts about the user.
+- **Relevant memories** — the top 5 search results for the message (hybrid search), each cut to 1,000 characters. MEMORY.md is left out of this search, before the top results are picked, since it's already in the system prompt; `memory_search` and `memclaw search` still return it. If the search fails (e.g. OpenAI is unreachable), the block is sent without memories rather than failing the message. The system prompt tells the agent that these are partial: it searches with `memory_search` unless they clearly hold the whole answer, and always for counts, order in time and current facts about the user.
 - **Delivered reminders** — reminders that fired in this chat since the last message, so the agent has context if you reply to one.
 - **Updated AGENTS.md / MEMORY.md** — see below.
 

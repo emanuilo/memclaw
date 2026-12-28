@@ -238,7 +238,8 @@ class TestSystemPromptAndContext:
         assert context.startswith("<context>\nCurrent local time: ")
         assert context.endswith("</context>")
         assert "- [2025-03-01] Bought a red bike" in context
-        assert "x" * 501 not in context  # long snippets are cut
+        # Long snippets are cut at 1,000 characters.
+        assert f"- [2025-03-02] {'x' * 1000}…" in context
         agent.close()
 
     @pytest.mark.asyncio

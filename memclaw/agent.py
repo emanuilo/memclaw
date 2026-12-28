@@ -39,7 +39,7 @@ from .tools import ToolContext, ToolExecutor
 # Per-turn memory search results. Kept small because every context block
 # stays in the session transcript.
 _CONTEXT_RESULTS = 5
-_CONTEXT_SNIPPET_CHARS = 500
+_CONTEXT_SNIPPET_CHARS = 1000
 
 
 class MemclawAgent:
