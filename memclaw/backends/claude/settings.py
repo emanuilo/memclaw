@@ -21,7 +21,7 @@ DEFAULT_CONSOLIDATION_EFFORT = "medium"
 
 # Link summaries: a few words about one page, while the user waits for the
 # reply, so they don't follow the chat model.
-LINK_SUMMARY_MODEL = "claude-sonnet-5-5"
+LINK_SUMMARY_MODEL = "claude-sonnet-5-6"
 LINK_SUMMARY_EFFORT = "low"
 
 # Used when CLAUDE_EFFORT is unset and the default model runs, and

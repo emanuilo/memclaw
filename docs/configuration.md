@@ -47,7 +47,7 @@ Two calls run outside your chat, on the same backend:
 
 | | Claude | Cursor |
 |---|---|---|
-| **Link summaries** | Sonnet 5.5 at `low` effort | the chat model |
+| **Link summaries** | Sonnet 5.6 at `low` effort | the chat model |
 | **Memory consolidation** | `CLAUDE_CONSOLIDATION_MODEL` | the chat model |
 
 Neither gets Memclaw's tools. With Cursor, link summaries are skipped when the hooks that block its built-in tools aren't installed.

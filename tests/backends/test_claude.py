@@ -730,7 +730,7 @@ class TestOptionsCarryModelAndEffort:
             await ClaudeAgentBackend(cfg).run_one_shot(
                 task="link_summary", system_prompt="s", user_message="u")
         options = sdk.call_args.kwargs["options"]
-        assert (options.model, options.effort) == ("claude-sonnet-5-5", "low")
+        assert (options.model, options.effort) == ("claude-sonnet-5-6", "low")
         assert options.tools == [] and not options.mcp_servers  # the page can't use any tool
 
     @pytest.mark.asyncio
