@@ -9,7 +9,7 @@ The Memclaw plugin gives Claude Code and Codex your memory automatically. In eve
 
 You don't need the Memclaw bot, the setup wizard or an API key.
 
-> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
+> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. The agent also saves details of the project you're working on, without being asked, and they reach every other tool that uses the same vault. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
 
 ## Install
 
