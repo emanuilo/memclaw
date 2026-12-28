@@ -139,10 +139,11 @@ jobs:
         id: claude
         if: steps.auth.outputs.ok == 'true'
         continue-on-error: true
+        timeout-minutes: 8
         shell: bash
         run: |
           for try in 1 2 3; do
-            if curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.358 \
+            if curl -fsSL --max-time 30 https://claude.ai/install.sh | timeout 120 bash -s -- 2.1.358 \
               && "$HOME/.local/bin/claude" --version; then
               echo "path=$HOME/.local/bin/claude" >> "$GITHUB_OUTPUT"
               exit 0
