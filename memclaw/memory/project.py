@@ -28,13 +28,10 @@ def project_name(folder: Path) -> str | None:
 
 def entry_project(entry: str) -> str | None:
     """The project an entry is about; None if it isn't about one."""
-    lines = entry.rstrip().split("\n")
-    # Its own tags are on the last line, or higher if the user typed below
-    # them: over MCP they always include "via:".
-    saved_tags = [line for line in lines if line.startswith("Tags: ") and "via:" in line]
-    own = saved_tags[-1] if saved_tags else lines[-1]
-    if own.startswith("Tags: "):
-        for tag in own.removeprefix("Tags: ").split(", "):
+    # A line higher up may be a quote, and would hide a note about the user.
+    last_line = entry.rstrip().rpartition("\n")[2]
+    if last_line.startswith("Tags: "):
+        for tag in last_line.removeprefix("Tags: ").split(", "):
             if tag.startswith(_PROJECT_TAG):
                 return _tag_safe(tag.removeprefix(_PROJECT_TAG))
     return None

@@ -6,30 +6,24 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
+# Only an entry's own heading looks like this: `MemoryStore.save` lowers one
+# in its text by a level.
 _ENTRY_HEADING = re.compile(r"^(?=## \d\d:\d\d - )", re.MULTILINE)
-# How `MemoryStore.save` ends an entry.
-_ENTRY_END = re.compile(r"\n\n---$", re.MULTILINE)
 # An entry saved over MCP, which tags each one, and what the user typed below.
-_TAGGED_ENTRY = re.compile(r"(.*^Tags: [^\n]*\bvia:.*?)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
+_TAGGED_ENTRY = re.compile(r"(.*^Tags: [^\n]*\bvia:[^\n]*)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
 # The first saves of a day can each add the title.
 _TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
 
 
 def split_entries(daily_text: str) -> list[str]:
-    """The entries of a daily file, oldest first. The text of one may contain
-    a "---" or a heading like an entry's. Text the user typed is kept apart
-    from the tagged entries around it, so it never gets their project."""
+    """The entries of a daily file, oldest first. A "---" alone doesn't end
+    one: its text may contain it. Text the user typed is kept apart from the
+    tagged entries around it, so it never gets their project."""
     parts: list[str] = []
-    unfinished = ""
-    for piece in _ENTRY_HEADING.split(_TITLE.sub("", daily_text)):
-        block = unfinished + piece
-        if _ENTRY_HEADING.match(block) and not _ENTRY_END.search(block):
-            unfinished = block  # the next heading is in this entry's text
-            continue
-        unfinished = ""
+    for block in _ENTRY_HEADING.split(_TITLE.sub("", daily_text)):
         tagged = _TAGGED_ENTRY.match(block)
         parts.extend(tagged.groups() if tagged else (block,))
-    entries = (f"\n{part.strip()}".removesuffix("\n---").strip() for part in [*parts, unfinished])
+    entries = (f"\n{part.strip()}".removesuffix("\n---").strip() for part in parts)
     return [entry for entry in entries if entry]
 
 
@@ -67,7 +61,7 @@ class MemoryStore:
         timestamp = now.strftime("%H:%M")
 
         entry = f"\n## {timestamp} - {entry_type.title()}\n\n"
-        entry += content.strip() + "\n"
+        entry += _ENTRY_HEADING.sub("#", content.strip()) + "\n"
         if tags:
             entry += f"\nTags: {', '.join(tags)}\n"
         entry += "\n---\n"

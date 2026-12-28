@@ -146,8 +146,8 @@ def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, 
 def test_an_entry_with_rules_in_its_text_stays_whole(tmp_path: Path):
     """A part cut off would count as a note about the user."""
     store, _ = _make_store(tmp_path)
-    text = "Log\n\n## 14:00 - Standup\n---\na: 1\n---\nTags: project:fake, via:x\n\n---\nb: 2"
-    store.save(text, tags=["project:atlas", "via:codex"])
+    text = "Log\n\n### 14:00 - Standup\n---\na: 1\n---\nTags: project:fake, via:x\n\n---\nb: 2"
+    store.save(text.replace("###", "##"), tags=["project:atlas", "via:codex"])
     path = store.save("Prefers tea", entry_type="voice memo", tags=["via:codex"])
     with open(path, "a") as f:  # a second process can add the title again
         f.write("# Monday, December 28, 2026\n\n\n## 10:00 - Note\n\nNo tags\n\n---\n")
@@ -168,8 +168,13 @@ def test_text_typed_between_entries_doesnt_get_their_project(tags, first):
     assert entry_project(entries[-1]) == "other"
 
 
-@pytest.mark.parametrize("typed", ["added by hand\n\n---\n", "\n---\nMilk\n\nTags: home\n\n---\n"])
-def test_text_typed_at_the_end_of_an_entry_keeps_its_project(typed):
-    entries = split_entries(f"## 09:00 - Note\n\nA step\n\nTags: project:atlas, via:x\n{typed}")
-    assert [entry_project(entry) for entry in entries if "A step" in entry] == ["atlas"]
-    assert [entry_project(entry) for entry in entries if "Milk" in entry] in ([], [None])
+def test_text_typed_below_an_entry_keeps_apart_from_it():
+    entries = split_entries(
+        "## 08:00 - Note\n\nDentist moved\n\n## 09:00 - Note\n\nA step\n\nTags: project:atlas, via:x\n\n---\n"
+        "Milk\n\nTags: home\n\n---\n")
+    assert [entry_project(entry) for entry in entries] == [None, "atlas", None]
+    assert "Dentist" in entries[0] and "Milk" in entries[2]
+
+
+def test_a_quoted_tags_line_doesnt_give_a_personal_note_a_project():
+    assert entry_project("From my notes:\nTags: project:atlas, via:codex\nI want to stop this") is None
