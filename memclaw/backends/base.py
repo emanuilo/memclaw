@@ -122,8 +122,12 @@ class OneShotCalls:
     def __init__(self) -> None:
         self._running: set[asyncio.Task] = set()
         self._stopping: set[asyncio.Task] = set()
+        self._closed = False
 
     async def run(self, call: Coroutine[Any, Any, str]) -> str:
+        if self._closed:
+            call.close()
+            raise RuntimeError("The agent backend is shut down")
         task = asyncio.create_task(call)
         self._running.add(task)
         task.add_done_callback(self._forget)
@@ -134,7 +138,9 @@ class OneShotCalls:
             raise
 
     async def close(self) -> None:
-        """Stop the calls still running and wait until they are gone."""
+        """Stop the calls still running, wait until they are gone, and
+        refuse new ones (links waiting for their turn)."""
+        self._closed = True
         calls = list(self._running)
         for task in calls:
             self._stop(task)

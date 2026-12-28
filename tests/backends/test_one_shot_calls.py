@@ -60,3 +60,12 @@ async def test_close_stops_a_running_call_once():
     caller.cancel()  # its own cancel arrives while the call is already stopping
     await closing
     assert call.cleaned_up and caller.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_no_call_starts_after_close():
+    calls, call = OneShotCalls(), _Call()
+    await calls.close()
+    with pytest.raises(RuntimeError, match="shut down"):
+        await calls.run(call.run())
+    assert not call.started.is_set()
