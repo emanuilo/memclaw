@@ -4,7 +4,10 @@ and MEMORY.md.
 Public:
 
 - `MemoryStore` (notes.py): writes and lists the Markdown notes, the daily
-  files under memory/ that are the complete record.
+  files under memory/ that are the complete record. `split_entries`
+  takes one apart.
+- `project_name`, `with_project`, `entry_project` (project.py): the project a
+  folder belongs to, and the tag that marks an entry with it.
 - `MemoryIndex` (index.py): the SQLite index of the notes (chunks,
   embeddings, FTS5) and of saved images. The only SQLite user here;
   chunking.py splits the notes for it.
@@ -24,7 +27,8 @@ Other code imports from `memclaw.memory`, not from the modules inside.
 from .consolidation import Consolidator, consolidated_through
 from .index import MemoryIndex
 from .media import PdfMeta, StoredMedia
-from .notes import MemoryStore
+from .notes import MemoryStore, split_entries
+from .project import entry_project, project_name, with_project
 from .search import HybridSearch, SearchResult
 from .vault import MemoryVault
 
@@ -38,4 +42,8 @@ __all__ = [
     "SearchResult",
     "StoredMedia",
     "consolidated_through",
+    "entry_project",
+    "project_name",
+    "split_entries",
+    "with_project",
 ]

@@ -4,12 +4,13 @@ The Memclaw plugin gives Claude Code and Codex your memory automatically. In eve
 
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
 - **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter later: preferences, decisions, people, what a project is, and details of the project you're working on.
+- **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
 - **It doesn't forget to save.** With every second prompt without a save, the agent gets a one-line reminder.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.
 
-> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. The agent also saves details of the project you're working on, without being asked, and they reach every other tool that uses the same vault. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
+> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. The agent also saves details of the project you're working on, without being asked, and every other tool that uses the same vault can find them. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
 
 ## Install
 
@@ -51,6 +52,8 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first.
 
+**Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds a tag such as `project:memclaw` itself. The name comes from the repository's `origin` address or, without one, from its main folder, so two different repositories with the same name count as one project. Outside a git repository, and in notes saved before this existed, there is no tag: those notes show in every session. In `MEMORY.md`, each project gets one short line that points to its notes.
+
 **Consolidation** runs `memclaw consolidate` on your existing plan: with your Claude login from Claude Code (or the Claude credential in `~/.memclaw/.env`), with your `codex` login from Codex (you need the `codex` command, not only the desktop app). API keys and API addresses in the tool's environment are ignored, since they may be a project's. The model gets the new notes and the current `MEMORY.md`, but no tools. Only Memclaw writes `MEMORY.md`, and a lock keeps the bot and the plugin from doing it at the same time. It runs at most once an hour; if `MEMORY.md` doesn't update, look in `~/.memclaw/.coding-tools/consolidation.log`.
 
 **Search** works by keyword without an API key: it finds the words you type, not synonyms or other languages. For search by meaning, put an [OpenAI API key](https://platform.openai.com/api-keys) in `~/.memclaw/.env` as `OPENAI_API_KEY=sk-...`; existing notes are upgraded at the next search. That sends the text of your notes to OpenAI. If the file has no key, an `OPENAI_API_KEY` in the tool's environment is used; write an empty `OPENAI_API_KEY=` in the file to prevent that. If the tool runs with `OPENAI_BASE_URL` set, for example to an employer's proxy, embedding requests go there too; set your own value in the file to override it.
@@ -61,7 +64,7 @@ default_tools_approval_mode = "approve"
 |------|--------------|
 | `memory_search` | Searches your notes and says which note each result comes from |
 | `memory_read` | Opens `MEMORY.md` or another Markdown note in the vault. Not `AGENTS.md`, `.env`, or anything else of Memclaw's own |
-| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name |
+| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name, and `project:` and the repository's name if it's about the project |
 
 It can't edit or delete notes, write `MEMORY.md`, or reach your reminders, photos, PDFs or chats. The tag is the name the tool gives itself: it helps you trace an entry, but doesn't prove where it came from.
 
@@ -103,7 +106,7 @@ If a desktop app can't find `memclaw`, use the full path that `which memclaw` pr
 
 ## Memclaw on a server
 
-If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. The plugin works only with a vault on the same computer.
+If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. Notes saved this way have no project tag, because the server doesn't see your folder. The plugin works only with a vault on the same computer.
 
 ```json
 {

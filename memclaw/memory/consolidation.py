@@ -77,6 +77,14 @@ upcoming plan), each with its date.
 reference when there's more to read: "- Bekele (dog; also Izi, Beka) → \
 memory/2026-04-18.md".
 
+PROJECT NOTES — entries whose Tags line has "project:<name>" are working \
+notes of coding sessions in that project:
+- Give each such project exactly one short line in the profile: its name, \
+what it is, where it stands now, and references to the notes with the \
+details, at most the three latest. Update the line if there is one already.
+- Never copy their details: no progress steps, commands, file names, branches \
+or bugs, and no other lines for them in the profile or the index.
+
 INDEX — where the details are, under "## Index" with subheadings such as \
 Credentials, Documents, How-tos, Purchases, Notes:
 - One line per thing the user may ask for later — credentials and API keys, \

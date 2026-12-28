@@ -27,8 +27,8 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from . import __version__
 from .config import MemclawConfig
-from .instructions import NEVER_SAVE, WORTH_SAVING
-from .memory import MemoryVault, SearchResult
+from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
+from .memory import MemoryVault, SearchResult, project_name, with_project
 
 _DEFAULT_RESULTS = 10
 _MAX_RESULTS = 25
@@ -85,19 +85,23 @@ _SAVE = Tool(
     description=(
         "Add an entry to the user's notes for today. This is their personal, long-term "
         "memory, shared by all their tools. Save when the user asks you to, or when you learn "
-        f"{WORTH_SAVING}. {NEVER_SAVE} Write an "
+        f"{WORTH_SAVING}. {SAVED_ABOUT} {NEVER_SAVE} Write an "
         "entry that makes sense on its own: name the project, people and dates."
     ),
     inputSchema={
         "type": "object",
         "properties": {
             "content": {"type": "string", "minLength": 1, "description": "The text to save"},
+            "about": {
+                "type": "string", "enum": ["user", "project"],
+                "description": "Whether this is about the user or only about the current project",
+            },
             "tags": {
                 "type": "array", "items": {"type": "string"},
                 "description": "Optional tags for categorization",
             },
         },
-        "required": ["content"],
+        "required": ["content", "about"],
     },
     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
 )
@@ -125,8 +129,10 @@ def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
         elif name == _READ.name:
             text = _read(vault, arguments["path"])
         else:
-            tags = [*arguments.get("tags", []), _client_tag(server)]
-            text = await _save(vault, arguments["content"], tags)
+            # The client starts this process in the session's folder.
+            project = project_name(Path.cwd()) if arguments["about"] == "project" else None
+            tags = with_project(arguments.get("tags", []), project)
+            text = await _save(vault, arguments["content"], [*tags, _client_tag(server)])
         return [TextContent(type="text", text=text)]
 
     return server
@@ -191,7 +197,7 @@ async def _save(vault: MemoryVault, content: str, tags: list[str]) -> str:
         raise ValueError("Nothing to save: the content is empty.")
     if len(content) > _MAX_SAVE_CHARS:
         raise ValueError(f"Not saved: longer than {_MAX_SAVE_CHARS} characters. Save a summary.")
-    path = vault.store.save(content, tags=[" ".join(tag.split()) for tag in tags])
+    path = vault.store.save(content, tags=tags)
     reply = f"Saved to {path.relative_to(vault.config.memory_dir).as_posix()}"
     # The note is written: failing or being slow to index it must not look
     # like a failed save, or the client would save it again.

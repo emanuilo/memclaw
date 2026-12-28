@@ -6,6 +6,15 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
+# "---" ends an entry only if a new one or nothing follows: the text of an
+# entry may contain one too. The first saves of a day can each add a title.
+_ENTRY_END = re.compile(r"\n---\n(?=\s*(?:# .+\s+)?## \d\d:\d\d - |\s*\Z)")
+
+
+def split_entries(daily_text: str) -> list[str]:
+    """The entries of a daily file, oldest first."""
+    return [entry.strip() for entry in _ENTRY_END.split(daily_text) if entry.strip()]
+
 
 class MemoryStore:
     """Manages reading and writing memory markdown files.

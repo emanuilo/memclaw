@@ -113,6 +113,12 @@ WORTH_SAVING = (
     "is and where it stands, or details of the current project, such as how its repository "
     "works and the progress of a task"
 )
+# Memclaw adds the project's name itself.
+SAVED_ABOUT = (
+    'Set about to "project" for details of the project you are working in: other projects\' '
+    'sessions find them only by searching. Set it to "user" for what matters beyond this '
+    "project, such as the user's preferences, decisions and people: every session gets it."
+)
 NEVER_SAVE = "Never save passwords or other secrets unless the user asks."
 
 # Consolidation aims for ~6,000 characters of MEMORY.md;

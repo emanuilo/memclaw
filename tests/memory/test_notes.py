@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
-from memclaw.memory import MemoryStore
+from memclaw.memory import MemoryStore, entry_project, split_entries
 
 
 def _make_store(tmp_path: Path) -> tuple[MemoryStore, MemclawConfig]:
@@ -139,3 +139,17 @@ def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, 
 
     text = cfg.daily_file().read_text()
     assert "From the bot" in text and "From another tool" in text
+
+
+def test_an_entry_keeps_its_project_when_its_text_has_a_rule(tmp_path: Path):
+    """Otherwise its first part would count as a note about the user."""
+    store, _ = _make_store(tmp_path)
+    store.save("Before\n---\nTags: project:fake\n---\nafter", tags=["project:atlas", "via:codex"])
+    path = store.save("Prefers tea", tags=["via:codex"])
+    with open(path, "a") as f:  # a second process can add the title again
+        f.write("# Monday, December 28, 2026\n\n\n## 10:00 - Note\n\nNo tags\n\n---\n")
+
+    entries = split_entries(path.read_text())
+
+    assert [entry_project(entry) for entry in entries] == ["atlas", None, None]
+    assert "Before" in entries[0] and "after" in entries[0]

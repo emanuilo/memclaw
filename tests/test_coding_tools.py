@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,16 +37,17 @@ def vault(tmp_path: Path, monkeypatch) -> MemclawConfig:
 def started(monkeypatch) -> list[list[str]]:
     """The commands started in the background, which don't run."""
     commands: list[list[str]] = []
-    monkeypatch.setattr(coding_tools.subprocess, "Popen", lambda command, **_: commands.append(command))
+    monkeypatch.setattr(coding_tools, "subprocess", SimpleNamespace(
+        DEVNULL=subprocess.DEVNULL, Popen=lambda command, **_: commands.append(command)))
     return commands
 
 
 @pytest.fixture
 def hook(vault, started, monkeypatch, capsys):
     """Run a hook as a tool does; returns the text for the agent's context."""
-    def _run(event: str, tool: str = "claude-code", session: str = "s1") -> str:
+    def _run(event: str, tool: str = "claude-code", session: str = "s1", cwd: str = "/") -> str:
         monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session})))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session, "cwd": cwd})))
         coding_tools.main()
         out = capsys.readouterr().out
         if not out:
@@ -55,7 +57,7 @@ def hook(vault, started, monkeypatch, capsys):
 
 
 def _note(vault: MemclawConfig, day: date, *entries: str) -> None:
-    vault.daily_file(day).write_text("\n---\n".join(entries) + "\n---\n")
+    vault.daily_file(day).write_text("".join(f"\n## 09:00 - Note\n\n{entry}\n\n---\n" for entry in entries))
 
 
 def _consolidated(vault: MemclawConfig, day: date) -> None:
@@ -94,7 +96,7 @@ def test_recent_notes_are_those_not_in_the_overview_yet(vault, hook):
 
     assert "already merged" not in text
     assert text.index("first") < text.index("second") < text.index("third")
-    assert f"[memory/{TODAY}.md]\nthird" in text
+    assert f"[memory/{TODAY}.md]\n## 09:00 - Note\n\nthird" in text
     assert "call memory_save, without being asked" in text
 
 
@@ -107,6 +109,19 @@ def test_too_many_recent_notes_keep_the_newest(vault, hook):
     assert len(text) <= CLAUDE_LIMIT
     assert "the newest" in text and "entry 39 " in text and "entry 0 " not in text
     assert "Older entries are left out" in text
+
+
+def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_path):
+    repo = tmp_path / "atlas"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _note(vault, TODAY, "Prefers tea", "Atlas needs make\n\nTags: project:atlas, via:codex",
+          *(f"step {n} " + "x" * 500 + "\n\nTags: project:other, via:codex" for n in range(40)))
+
+    in_atlas, elsewhere = hook("recent-notes", cwd=str(repo)), hook("recent-notes")
+
+    assert "Prefers tea" in in_atlas and "Atlas needs make" in in_atlas
+    assert "Prefers tea" in elsewhere and "Atlas needs make" not in elsewhere
+    assert "step" not in in_atlas + elsewhere and "Older entries" not in in_atlas + elsewhere
 
 
 def test_a_new_vault_gets_only_the_rules(hook):

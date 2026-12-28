@@ -316,8 +316,9 @@ layers = [
     "notes | index | refs",
     # Splitting a note into chunks, used by index; the photos and PDFs kept
     # from chat, in the index's database (index.media). Independent.
-    # Locks between processes, for the index and consolidation.
-    "chunking | media | lock",
+    # Locks between processes, for the index and consolidation. The project
+    # an entry is about.
+    "chunking | media | lock | project",
 ]
 # A new module inside memclaw.memory must be placed in a layer above.
 exhaustive = true

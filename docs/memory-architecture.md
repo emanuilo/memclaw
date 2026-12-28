@@ -131,6 +131,7 @@ Today's file is never consolidated: it is still being written to, and marking it
 2. Reads the current MEMORY.md.
 3. Sends them, with today's date and a list of the vault's other notes (name, size, first line), to the agent backend (a short-lived, tool-free call). With Claude it runs on its own model, Opus 5.5 at medium effort by default (`CLAUDE_CONSOLIDATION_MODEL` / `CLAUDE_CONSOLIDATION_EFFORT`; another model gets no effort setting unless one is configured), independent of the chat model. The prompt asks for the profile + index described above, and:
    - details are referenced, never copied — written exactly as `→ memory/YYYY-MM-DD.md` (or `→ todos.md` for another note), pointing to the latest entry when a detail was updated; the one exception is a value that exists only in the current MEMORY.md with no note behind it, which is kept as is (never replaced by a placeholder);
+   - entries that coding tools saved with a `project:` tag become one short line per project, pointing to the notes; their progress and details stay in the notes;
    - only what the sources say; each fact stays with the right person;
    - later entries win, and an explicit correction ("ISPRAVKA", "correction") overrides what it corrects;
    - existing facts and references stay unless updated or expired;
