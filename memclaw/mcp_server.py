@@ -27,7 +27,7 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from . import __version__
 from .config import MemclawConfig
-from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
+from .instructions import NEVER_SAVE, WORTH_SAVING
 from .memory import MemoryVault, SearchResult
 
 _DEFAULT_RESULTS = 10
@@ -85,7 +85,7 @@ _SAVE = Tool(
     description=(
         "Add an entry to the user's notes for today. This is their personal, long-term "
         "memory, shared by all their tools. Save when the user asks you to, or when you learn "
-        f"{WORTH_SAVING}. {NOT_WORTH_SAVING} Write an "
+        f"{WORTH_SAVING}. {NEVER_SAVE} Write an "
         "entry that makes sense on its own: name the project, people and dates."
     ),
     inputSchema={

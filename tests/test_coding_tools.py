@@ -110,7 +110,9 @@ def test_too_many_recent_notes_keep_the_newest(vault, hook):
 
 
 def test_a_new_vault_gets_only_the_rules(hook):
-    assert "recent Memclaw notes" not in hook("recent-notes")
+    rules = hook("recent-notes")
+    assert "recent Memclaw notes" not in rules
+    assert "details of the current project" in rules and "Never save passwords" in rules
 
 
 # ── Background consolidation ────────────────────────────────────────
@@ -141,23 +143,21 @@ def test_nothing_is_consolidated_before_the_day_is_over(vault, hook, started):
 # ── The reminder ────────────────────────────────────────────────────
 
 
-def test_the_reminder_comes_with_every_tenth_prompt_without_a_save(hook):
-    answers = [hook("prompt") for _ in range(20)]
-    assert [n for n, text in enumerate(answers, 1) if text] == [10, 20]
-    assert "memory_save" in answers[9]
+def test_the_reminder_comes_with_every_second_prompt_without_a_save(hook):
+    answers = [hook("prompt") for _ in range(4)]
+    assert [n for n, text in enumerate(answers, 1) if text] == [2, 4]
+    assert "memory_save" in answers[1]
 
 
 def test_a_save_starts_the_count_again(hook):
-    for _ in range(9):
-        hook("prompt")
+    hook("prompt")
     hook("saved")
-    assert not any(hook("prompt") for _ in range(9))
+    assert hook("prompt") == ""
     assert hook("prompt")
 
 
 def test_sessions_are_counted_apart(hook):
-    for _ in range(9):
-        hook("prompt", session="one")
+    hook("prompt", session="one")
     assert hook("prompt", session="two") == ""
     assert hook("prompt", session="one")
 

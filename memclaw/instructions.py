@@ -109,13 +109,11 @@ finds anything else.
 # What another AI tool should save: for `memclaw mcp` and the coding-tool
 # hooks.
 WORTH_SAVING = (
-    "something that will matter in other projects or tools: a preference, a decision, "
-    "a person, or what a project is and where it stands"
+    "something that will matter later: a preference, a decision, a person, what a project "
+    "is and where it stands, or details of the current project, such as how its repository "
+    "works and the progress of a task"
 )
-NOT_WORTH_SAVING = (
-    "Don't save repository details, task progress or anything only this project needs. "
-    "Never save passwords or other secrets unless the user asks."
-)
+NEVER_SAVE = "Never save passwords or other secrets unless the user asks."
 
 # Consolidation aims for ~6,000 characters of MEMORY.md;
 # this cap only guards against a runaway file.

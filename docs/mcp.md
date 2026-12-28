@@ -3,8 +3,8 @@
 The Memclaw plugin gives Claude Code and Codex your memory automatically. In every new session:
 
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
-- **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter in other projects: preferences, decisions, people, what a project is. Details of one repository stay in the tool's own project memory.
-- **It doesn't forget to save.** After 10 prompts without a save, the agent gets a one-line reminder with your next prompt.
+- **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter later: preferences, decisions, people, what a project is, and details of the project you're working on.
+- **It doesn't forget to save.** With every second prompt without a save, the agent gets a one-line reminder.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.

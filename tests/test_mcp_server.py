@@ -57,7 +57,7 @@ async def test_offers_only_the_three_memory_tools(vault):
 
     assert set(tools) == {"memory_search", "memory_read", "memory_save"}
     guidance = tools["memory_save"].description
-    assert "Never save passwords" in guidance and "task progress" in guidance
+    assert "Never save passwords" in guidance and "details of the current project" in guidance
 
 
 @pytest.mark.asyncio

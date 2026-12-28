@@ -7,7 +7,7 @@ saving. A hook answers on stdout with text for the agent's context:
 - memory, recent-notes: when a session starts, MEMORY.md, and the notes that
   aren't in it yet with the rules for saving. Two hooks, because Claude Code
   takes 10,000 characters from each.
-- prompt: a reminder to save, after many prompts without a save. `saved`,
+- prompt: a reminder to save, after a few prompts without a save. `saved`,
   run after each save, starts the count again.
 
 The session start also consolidates finished days in the background, with
@@ -33,7 +33,7 @@ from pathlib import Path
 from loguru import logger
 
 from .config import MemclawConfig, own_environment, reload_env_file
-from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
+from .instructions import NEVER_SAVE, WORTH_SAVING
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
 # preview. Consolidation aims for about 6,000 characters of MEMORY.md.
@@ -42,7 +42,7 @@ _MAX_CONTEXT_CHARS = 9_500
 # One long note must not push out the others.
 _MAX_ENTRY_CHARS = 2_000
 
-_PROMPTS_BEFORE_REMINDER = 10
+_PROMPTS_BEFORE_REMINDER = 2
 
 # Between two background consolidations: a failing one isn't retried with
 # every new session.
@@ -64,8 +64,8 @@ memory_search finds everything else.
 
 _SAVE_RULES = f"""\
 Saving to the user's Memclaw memory: call memory_save, without being asked, \
-when you learn {WORTH_SAVING}. {NOT_WORTH_SAVING} Each entry must make sense \
-on its own.
+when you learn {WORTH_SAVING}. {NEVER_SAVE} Each entry must make sense \
+on its own; if it is about a project, name it.
 """
 
 _REMINDER = f"""\
