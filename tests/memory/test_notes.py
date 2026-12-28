@@ -5,6 +5,8 @@ import multiprocessing
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import MemoryStore, entry_project, split_entries
 
@@ -141,10 +143,11 @@ def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, 
     assert "From the bot" in text and "From another tool" in text
 
 
-def test_an_entry_keeps_its_project_whatever_its_text_looks_like(tmp_path: Path):
+def test_an_entry_with_rules_in_its_text_stays_whole(tmp_path: Path):
     """A part cut off would count as a note about the user."""
     store, _ = _make_store(tmp_path)
-    store.save("Agenda\n---\n## 14:00 - Standup\r\n---\r\nDeploy", tags=["project:atlas", "via:codex"])
+    text = "---\na: 1\n---\nTags: project:fake\n\n---\nb: 2"
+    store.save(text, tags=["project:atlas", "via:codex"])
     path = store.save("Prefers tea", entry_type="voice memo", tags=["via:codex"])
     with open(path, "a") as f:  # a second process can add the title again
         f.write("# Monday, December 28, 2026\n\n\n## 10:00 - Note\n\nNo tags\n\n---\n")
@@ -152,12 +155,14 @@ def test_an_entry_keeps_its_project_whatever_its_text_looks_like(tmp_path: Path)
     entries = split_entries(path.read_text())
 
     assert [entry_project(entry) for entry in entries] == ["atlas", None, None]
-    assert "Agenda\n***\n### 14:00 - Standup\n***\nDeploy" in entries[0]
+    assert text in entries[0] and entries[2] == "## 10:00 - Note\n\nNo tags"
 
 
-def test_text_typed_between_entries_is_a_note_of_its_own():
+@pytest.mark.parametrize("tags, first", [("", None), ("Tags: project:atlas\n\n", "atlas")])
+def test_text_typed_between_entries_doesnt_get_their_project(tags, first):
     entries = split_entries(
-        "# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nA step\n\nTags: project:atlas\n\n---\nBought milk\n"
+        f"# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nFirst\n\n{tags}---\nBought milk\n"
         "\n## 14:00 - Note\n\nA step\n\nTags: project:other\n\n---\n")
-    assert [entry_project(entry) for entry in entries] == ["atlas", None, "other"]
-    assert entries[1] == "Bought milk"
+    assert entry_project(entries[0]) == first and "First" in entries[0]
+    assert [entry_project(entry) for entry in entries if "Bought milk" in entry] == [None]
+    assert entry_project(entries[-1]) == "other"

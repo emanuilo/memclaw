@@ -6,25 +6,23 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
-# What tells the entries of a daily file apart: the heading `MemoryStore.save`
-# starts one with, and the "---" it ends one with. The user may type between.
-_ENTRY_EDGE = re.compile(r"^---$|^(?=## \d\d:\d\d - )", re.MULTILINE)
+_ENTRY_HEADING = re.compile(r"^(?=## \d\d:\d\d - )", re.MULTILINE)
+# A tagged entry, and what the user typed below it.
+_TAGGED_ENTRY = re.compile(r"(.*^Tags: [^\n]*)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
 # The first saves of a day can each add the title.
 _TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
 
 
 def split_entries(daily_text: str) -> list[str]:
-    """The entries of a daily file, oldest first."""
-    blocks = _ENTRY_EDGE.split(_TITLE.sub("", daily_text))
-    return [block.strip() for block in blocks if block.strip()]
-
-
-def _without_edges(content: str) -> str:
-    """*content* with nothing that would split its entry in two: a "---" line
-    becomes "***", the same in Markdown, and a heading like an entry's gets one
-    level lower."""
-    lines = content.replace("\r\n", "\n").replace("\r", "\n")
-    return re.sub(r"^## (?=\d\d:\d\d - )", "### ", re.sub(r"^---$", "***", lines, flags=re.M), flags=re.M)
+    """The entries of a daily file, oldest first. A "---" alone doesn't end
+    one: its text may contain it. Text the user typed is kept apart from the
+    tagged entries around it, so it never gets their project."""
+    parts: list[str] = []
+    for block in _ENTRY_HEADING.split(_TITLE.sub("", daily_text)):
+        tagged = _TAGGED_ENTRY.match(block)
+        parts.extend(tagged.groups() if tagged else (block,))
+    entries = (f"\n{part.strip()}".removesuffix("\n---").strip() for part in parts)
+    return [entry for entry in entries if entry]
 
 
 class MemoryStore:
@@ -61,7 +59,7 @@ class MemoryStore:
         timestamp = now.strftime("%H:%M")
 
         entry = f"\n## {timestamp} - {entry_type.title()}\n\n"
-        entry += _without_edges(content.strip()) + "\n"
+        entry += content.strip() + "\n"
         if tags:
             entry += f"\nTags: {', '.join(tags)}\n"
         entry += "\n---\n"

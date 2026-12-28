@@ -131,8 +131,10 @@ def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
         elif name == _READ.name:
             text = _read(vault, arguments["path"])
         else:
-            about = _current_project() or first_project if arguments["about"] == "project" else None
-            tags = with_project(arguments.get("tags", []), about)
+            project = None
+            if arguments["about"] == "project":
+                project = await asyncio.to_thread(_current_project) or first_project
+            tags = with_project(arguments.get("tags", []), project)
             text = await _save(vault, arguments["content"], [*tags, _client_tag(server)])
         return [TextContent(type="text", text=text)]
 
