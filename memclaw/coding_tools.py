@@ -70,8 +70,8 @@ on its own; if it is about a project, name it.
 
 _REMINDER = f"""\
 Memclaw reminder: nothing from the last prompts was saved to the user's \
-long-term memory. If they revealed {WORTH_SAVING}, save it with memory_save. \
-Otherwise ignore this, and don't mention it.
+long-term memory. If the user told you, or you found out, {WORTH_SAVING}, \
+save it with memory_save. Otherwise ignore this, and don't mention it.
 """
 
 

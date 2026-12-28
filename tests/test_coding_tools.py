@@ -146,7 +146,7 @@ def test_nothing_is_consolidated_before_the_day_is_over(vault, hook, started):
 def test_the_reminder_comes_with_every_second_prompt_without_a_save(hook):
     answers = [hook("prompt") for _ in range(4)]
     assert [n for n, text in enumerate(answers, 1) if text] == [2, 4]
-    assert "memory_save" in answers[1]
+    assert "memory_save" in answers[1] and "you found out" in answers[1]
 
 
 def test_a_save_starts_the_count_again(hook):
