@@ -87,7 +87,6 @@ class ClaudeCli:
         self._cwd = str(config.memory_dir)
         self._mcp_server: Any = None  # built lazily, needs a ToolExecutor
         self._sessions: dict[str, _Session] = {}
-        self._stopping: set[asyncio.Task] = set()  # one-shot calls given up on
         self.costs = SessionCosts(bills_per_token=bills_per_token)
 
     def options(
@@ -120,23 +119,8 @@ class ClaudeCli:
     async def ask_once(
         self, *, model: str, effort: str | None, system_prompt: str, user_message: str,
     ) -> str:
-        """Answer *user_message* in a throwaway CLI with no tools.
-
-        A caller that gives up doesn't wait for the CLI to stop. That happens
-        in the call's own task, where a second cancel can't reach it: the SDK
-        would skip killing a CLI that hangs."""
+        """Answer *user_message* in a throwaway CLI with no tools."""
         options = self.options(model=model, effort=effort, system_prompt=system_prompt, max_turns=1)
-        call = asyncio.create_task(self._ask(options, user_message))
-        try:
-            return await asyncio.shield(call)
-        except asyncio.CancelledError:
-            self._stopping.add(call)
-            call.add_done_callback(self._stopping.discard)
-            call.cancel()
-            raise
-
-    @staticmethod
-    async def _ask(options: ClaudeAgentOptions, user_message: str) -> str:
         async with ClaudeSDKClient(options=options) as client:
             reply = await read_one_shot(client, user_message)
         return reply.answer()
@@ -205,7 +189,6 @@ class ClaudeCli:
         for session in self._sessions.values():
             await self._disconnect(session)
         self._sessions.clear()
-        await asyncio.gather(*self._stopping, return_exceptions=True)
 
     async def run_turn(
         self, request: TurnRequest, tool_executor: "ToolExecutor", choice: ModelChoice,

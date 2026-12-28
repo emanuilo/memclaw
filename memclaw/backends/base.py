@@ -19,7 +19,8 @@ should need SDK-specific imports.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
@@ -108,6 +109,45 @@ async def report_tool_step(
         await on_tool(ToolStep(index, name, describe_tool_call(name, args)))
     except Exception as exc:
         logger.debug("Progress callback failed: {exc}", exc=exc)
+
+
+class OneShotCalls:
+    """The one-shot calls a backend has running, each in its own task.
+
+    A caller that gives up (a time limit) gets control back at once, and the
+    call stops in the background. It is cancelled only once: a second cancel
+    would interrupt closing its CLI process or agent, and leave that running.
+    """
+
+    def __init__(self) -> None:
+        self._running: set[asyncio.Task] = set()
+        self._stopping: set[asyncio.Task] = set()
+
+    async def run(self, call: Coroutine[Any, Any, str]) -> str:
+        task = asyncio.create_task(call)
+        self._running.add(task)
+        task.add_done_callback(self._forget)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self._stop(task)
+            raise
+
+    async def close(self) -> None:
+        """Stop the calls still running and wait until they are gone."""
+        calls = list(self._running)
+        for task in calls:
+            self._stop(task)
+        await asyncio.gather(*calls, return_exceptions=True)
+
+    def _stop(self, task: asyncio.Task) -> None:
+        if task not in self._stopping:
+            self._stopping.add(task)
+            task.cancel()
+
+    def _forget(self, task: asyncio.Task) -> None:
+        self._running.discard(task)
+        self._stopping.discard(task)
 
 
 @runtime_checkable
@@ -253,4 +293,4 @@ class AgentBackend(Protocol):
 
 # Subclasses register themselves through this attribute name; see
 # memclaw/backends/__init__.py.
-__all__ = ["AgentBackend", "OneShotTask", "TurnRequest", "TurnResult"]
+__all__ = ["AgentBackend", "OneShotCalls", "OneShotTask", "TurnRequest", "TurnResult"]

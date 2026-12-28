@@ -873,6 +873,48 @@ class TestBridgeRobustness:
         launch.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_a_bridge_that_died_before_anyone_used_it_is_relaunched(self, tmp_path):
+        bridge = _backend(tmp_path)._bridge
+        dead, fresh, started = _make_client(), _make_client(), asyncio.Event()
+        dead._owned_bridge = MagicMock(process=MagicMock(returncode=1, stderr=None))
+
+        async def launch():
+            if started.is_set():
+                return fresh
+            await started.wait()
+            return dead
+
+        with patch.object(bridge, "launch", side_effect=launch):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(bridge.get(), 0.01)
+            started.set()
+            await asyncio.sleep(0.01)
+            assert await bridge.get() is fresh
+
+    @pytest.mark.asyncio
+    async def test_giving_up_on_a_one_shot_does_not_wait_for_its_agent_to_close(self, tmp_path):
+        backend, client = _backend(tmp_path), _make_client()
+        closed = []
+
+        async def prompt(*args, **kwargs):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                await asyncio.sleep(0.1)  # CloseAgent on a slow bridge
+                closed.append(client.aclose.await_count)
+
+        with (
+            patch.object(backend._bridge, "launch", new_callable=AsyncMock, side_effect=[client]),
+            patch("cursor_sdk.AsyncAgent.prompt", side_effect=prompt),
+        ):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(backend.run_one_shot(
+                    task="consolidation", system_prompt="s", user_message="u"), 0.05)
+            assert not closed
+            await backend.on_agent_shutdown()
+        assert closed == [0]  # before the bridge it runs on
+
+    @pytest.mark.asyncio
     async def test_a_failed_launch_is_tried_again(self, tmp_path):
         bridge = _backend(tmp_path)._bridge
         client = _make_client()

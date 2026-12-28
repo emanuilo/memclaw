@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from ..base import OneShotTask, TurnRequest, TurnResult
+from ..base import OneShotCalls, OneShotTask, TurnRequest, TurnResult
 from ..model_selection import ModelInfo, ModelSelectionMixin
 from .cli import ClaudeCli
 from .configure import ask_claude_settings
@@ -49,6 +49,7 @@ class ClaudeAgentBackend(ModelSelectionMixin):
         # Subscription billing → no per-message dollar figure in logs.
         self.bills_per_token = claude_auth_mode(config) == "api_key"
         self._cli = ClaudeCli(config, bills_per_token=self.bills_per_token)
+        self._one_shots = OneShotCalls()
 
     # -- Configuration ---------------------------------------------------
 
@@ -94,6 +95,7 @@ class ClaudeAgentBackend(ModelSelectionMixin):
         pass
 
     async def on_agent_shutdown(self) -> None:
+        await self._one_shots.close()
         await self._cli.close_all()
 
     async def reset_session(self, session_key: str) -> None:
@@ -149,9 +151,9 @@ class ClaudeAgentBackend(ModelSelectionMixin):
         user_message: str,
     ) -> str:
         model, effort = resolve_one_shot(self.config, task)
-        return await self._cli.ask_once(
+        return await self._one_shots.run(self._cli.ask_once(
             model=model, effort=effort, system_prompt=system_prompt, user_message=user_message,
-        )
+        ))
 
     async def run_turn(self, request: TurnRequest, tool_executor: "ToolExecutor") -> TurnResult:
         result = await self._cli.run_turn(

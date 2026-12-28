@@ -118,10 +118,13 @@ def consolidate(ctx, since_date):
 
     async def _run(vault: MemoryVault) -> bool:
         backend = backends.build_backend(config)
-        with console.status("[cyan]Syncing index...[/cyan]"):
-            await vault.sync_or_warn()
-        with console.status("[cyan]Running consolidation...[/cyan]"):
-            return await vault.consolidate(backend, since=since)
+        try:
+            with console.status("[cyan]Syncing index...[/cyan]"):
+                await vault.sync_or_warn()
+            with console.status("[cyan]Running consolidation...[/cyan]"):
+                return await vault.consolidate(backend, since=since)
+        finally:
+            await backend.on_agent_shutdown()
 
     with MemoryVault(config) as vault:
         if asyncio.run(_run(vault)):

@@ -11,6 +11,8 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from ..base import OneShotCalls
+
 
 async def drain_stderr(stream: asyncio.StreamReader) -> None:
     """Keep reading the bridge's stderr. The SDK only reads it until the
@@ -41,6 +43,7 @@ class CursorBridge:
     def __init__(self, cwd: str) -> None:
         self._cwd = cwd
         self.client: Any = None  # launched lazily
+        self.one_shots = OneShotCalls()  # the ones running on it
         self._lock = asyncio.Lock()
         self._launching: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()  # stderr drains
@@ -85,19 +88,19 @@ class CursorBridge:
         running with nobody to close it: the next caller picks it up."""
         if self._launching is None:
             self._launching = asyncio.create_task(self.launch())
-            self._launching.add_done_callback(self._forget_failed_launch)
-        client = await asyncio.shield(self._launching)
-        self._launching = None
-        return client
+            self._launching.add_done_callback(self._launch_ended)
+        return await asyncio.shield(self._launching)
 
-    def _forget_failed_launch(self, launch: asyncio.Task) -> None:
-        """Let the next caller start a new bridge, also when nobody was
-        waiting for this one any more."""
-        if launch.cancelled() or launch.exception() is not None:
-            self._launching = None
+    def _launch_ended(self, launch: asyncio.Task) -> None:
+        """Keep the new client, or after a failure let the next caller try
+        again, also when nobody is waiting for this launch any more."""
+        self._launching = None
+        if not launch.cancelled() and launch.exception() is None:
+            self.client = launch.result()
 
     async def close(self) -> None:
         """Shut the bridge down, also one that is still starting."""
+        await self.one_shots.close()
         if self._launching is not None:
             try:
                 await self.get()

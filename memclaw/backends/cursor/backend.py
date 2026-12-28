@@ -257,6 +257,9 @@ class CursorAgentBackend(ModelSelectionMixin):
     async def run_one_shot(
         self, *, task: OneShotTask, system_prompt: str, user_message: str,
     ) -> str:
+        return await self._bridge.one_shots.run(self._one_shot(task, system_prompt, user_message))
+
+    async def _one_shot(self, task: OneShotTask, system_prompt: str, user_message: str) -> str:
         from cursor_sdk import CursorAgentError  # optional dependency (cursor-sdk)
 
         if not self._api_key:
