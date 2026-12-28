@@ -6,11 +6,14 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
+# Starts the tag that names the tool an entry came from over MCP.
+CLIENT_TAG = "via:"
+
 # Only an entry's own heading looks like this: `MemoryStore.save` lowers one
 # in its text by a level.
 _ENTRY_HEADING = re.compile(r"^(?=## \d\d:\d\d - )", re.MULTILINE)
 # An entry saved over MCP, which tags each one, and what the user typed below.
-_TAGGED_ENTRY = re.compile(r"(.*^Tags: [^\n]*\bvia:[^\n]*)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
+_TAGGED_ENTRY = re.compile(rf"(.*^Tags: [^\n]*\b{CLIENT_TAG}[^\n]*)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
 # The first saves of a day can each add the title.
 _TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
 

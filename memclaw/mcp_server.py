@@ -28,7 +28,7 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 from . import __version__
 from .config import MemclawConfig
 from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
-from .memory import MemoryVault, SearchResult, project_name, with_project
+from .memory import CLIENT_TAG, MemoryVault, SearchResult, project_name, with_project
 
 _DEFAULT_RESULTS = 10
 _MAX_RESULTS = 25
@@ -225,4 +225,4 @@ def _client_tag(server: Server) -> str:
     helps the user trace an entry; it doesn't prove where it came from."""
     params = server.request_context.session.client_params
     name = params.clientInfo.name if params else ""
-    return "via:" + (re.sub(r"[^a-z0-9._]+", "-", name.lower()).strip("-")[:40] or "mcp")
+    return CLIENT_TAG + (re.sub(r"[^a-z0-9._]+", "-", name.lower()).strip("-")[:40] or "mcp")

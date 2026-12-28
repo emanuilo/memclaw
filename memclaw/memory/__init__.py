@@ -27,12 +27,13 @@ Other code imports from `memclaw.memory`, not from the modules inside.
 from .consolidation import Consolidator, consolidated_through
 from .index import MemoryIndex
 from .media import PdfMeta, StoredMedia
-from .notes import MemoryStore, split_entries
+from .notes import CLIENT_TAG, MemoryStore, split_entries
 from .project import entry_project, project_name, with_project
 from .search import HybridSearch, SearchResult
 from .vault import MemoryVault
 
 __all__ = [
+    "CLIENT_TAG",
     "Consolidator",
     "HybridSearch",
     "MemoryIndex",

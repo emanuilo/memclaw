@@ -156,7 +156,7 @@ def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
     space = _MAX_CONTEXT_CHARS - len(_SAVE_RULES) - 300  # 300: the heading below
     for path in reversed(_waiting_notes(config)):
-        for entry in reversed(split_entries(path.read_text())):
+        for entry in reversed(split_entries(path.read_text(errors="replace"))):
             about = entry_project(entry)
             if about not in (None, project):
                 continue

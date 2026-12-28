@@ -137,6 +137,13 @@ def test_the_projects_own_notes_dont_push_out_personal_ones(vault, hook, tmp_pat
     assert "step 0 " not in text and "Older entries are left out" in text and len(text) <= CLAUDE_LIMIT
 
 
+def test_a_damaged_older_note_doesnt_hide_the_others(vault, hook):
+    vault.daily_file(YESTERDAY).write_bytes(b"## 09:00 - Note\n\nCaf\xe9 opens\n\n---\n")
+    _note(vault, TODAY, "Prefers tea")
+    text = hook("recent-notes")
+    assert "Prefers tea" in text and "opens" in text and "memory_save" in text
+
+
 def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monkeypatch):
     """`memclaw mcp` saves under that one, also after the session changes folder."""
     repo = tmp_path / "atlas"
