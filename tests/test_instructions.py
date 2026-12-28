@@ -16,6 +16,7 @@ from memclaw.instructions import (
 )
 from memclaw.agent_file import ensure_agent_file
 from memclaw.defaults import default_agent_file
+from memclaw.tools.memory import _MAX_SEARCH_RESULTS
 
 DATA = Path(__file__).parent / "fixtures"
 MARKER = ".agents-rules-moved"
@@ -65,6 +66,23 @@ class TestSystemPrompt:
 
     def test_explains_references(self):
         assert "file_read" in _SYSTEM_PROMPT_TEMPLATE and "→ memory/" in _SYSTEM_PROMPT_TEMPLATE
+
+    def test_context_memories_are_partial(self):
+        prompt = build_system_prompt("x", "y")
+        context = prompt[prompt.index("=== PER-MESSAGE CONTEXT ==="):prompt.index("=== PERMANENT MEMORY")]
+        assert "partial" in context and "Search rules" in context
+
+    def test_counts_order_and_current_facts_need_a_search(self):
+        prompt = build_system_prompt("x", "y")
+        search = prompt[prompt.index("2. **Search**"):prompt.index("3. **Images**")]
+        for needle in ("memory_search", "ALWAYS call memory_search", f"limit {_MAX_SEARCH_RESULTS} (the maximum)", "reminder_list", "Counts", "Order", "Current facts"):
+            assert needle in search, needle
+
+    def test_corrections_win_over_what_they_correct(self):
+        prompt = build_system_prompt("x", "y")
+        [rule] = [line for line in prompt.splitlines() if line.startswith("- If information conflicts")]
+        for needle in ("correction always overrides", "true today", "unconfirmed", "has ended", "newer information"):
+            assert needle in rule, needle
 
     def test_fingerprint_is_per_backend_and_stable(self):
         assert instructions_fingerprint("claude") == instructions_fingerprint("claude")
@@ -230,6 +248,12 @@ class TestMemclawRules:
                        "[Voice message]", "[PDF]", "[Link summary]", "NOT been saved yet",
                        "MEMORY.md", "file_write", "update_instructions"):
             assert needle in prompt, needle
+
+    def test_rules_say_what_a_note_must_keep(self):
+        rules = build_system_prompt("x", "y").split("## Storage guidelines")[1].split("\n## ")[0]
+        for needle in ("why, not only what", "names as given", "each photo", "never make up"):
+            assert needle in rules, needle
+        assert "For a PDF or a link summary, extract the key points" in rules
 
     def test_default_agents_md_names_no_tools(self, cfg: MemclawConfig):
         text = cfg.agent_file.read_text()
