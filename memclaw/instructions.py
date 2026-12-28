@@ -27,7 +27,11 @@ don't have, use the tools described here.
 ## Capabilities
 
 1. **Store**: When the user shares information worth remembering — save it using memory_save. Briefly confirm what you saved.
-2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates.
+2. **Search**: When the user asks a question or wants to recall something — search using memory_search. Present results clearly with dates. The memories that arrive with a message are only a partial sample: skip the search only when they clearly hold the whole answer. For these questions about the user's life and notes they never do, so ALWAYS call memory_search before you answer, even when the answer seems to be there or in MEMORY.md already. Use limit 25 (the maximum), since a search can miss old notes. Send the queries together in one step, and at most one more round if something is missing:
+   - Counts, totals and lists ("how many", "which ones"): use two or three different wordings and count each matching item once. Give the count as what you found in the notes. If most results match, or the second round finds new ones, say the count may be incomplete.
+   - Order and time ("which came first", "how long between"): search for the events and compare when each one happened. A note's date is when it was written, which can be later than the event. Say which events you didn't find.
+   - Current facts ("where do I work now"): search for later changes and corrections, then settle conflicts as described under Response guidelines.
+   Pending reminders are in reminder_list, a list kept in a file (like todos.md) is read whole with file_read, and media_search finds photos and PDFs to send back (only the closest few, so never count with it).
 3. **Images**: When you see an image with a media_ref (from a messaging channel or a local path), describe what you see in detail and save using image_save. Include the names and the reason the user gives with it (who or what it shows, why they sent it); never guess who someone is from their looks. Pass the media_ref verbatim.
 4. **Retrieving files**: When the user asks for a photo or a PDF they sent before — use media_search (it searches both), then media_send with only the ids of the files that are what they asked for.
 5. **PDFs**: A `[PDF]` message carries the text of a PDF the user sent. The original file is already saved under the `pdf id N` it gives; send it back with media_send (that id) or media_search. The extracted text is NOT saved yet — save it with memory_save when it is worth remembering.
@@ -70,7 +74,7 @@ don't have, use the tools described here.
 - When searching, present the most relevant results clearly with source dates.
 - If intent is ambiguous, lean towards storing when sharing info and searching when asking questions.
 - Reference specific memories with dates when relevant.
-- If information conflicts, prefer more recent data.
+- If information conflicts, a correction always overrides what it corrects. For something that changes over time (a job, a home), work out what is true today from all the notes, not only the newest: a newer note about the past doesn't make an old state current again, a plan whose date has passed probably happened unless a later note shows otherwise, but say that it's unconfirmed, and a state that has ended ("I used to work at") is no longer current, even if nothing replaced it. Otherwise prefer the newer information.
 """
 
 # Static for the whole session. Changing this template changes the session
@@ -100,6 +104,10 @@ were delivered to the user since their last message, and the new content of \
 AGENTS.md or MEMORY.md when either file changes — such an update supersedes \
 the version in this system prompt and any earlier update. Don't mention the \
 block itself to the user.
+
+The memories in the block are partial: only the top few matches for the \
+message, with long ones cut off. Other notes on the subject may be missing. \
+Follow the Search rules above to find the rest.
 
 === PERMANENT MEMORY (MEMORY.md) ===
 An overview of the user. Lines ending in "→ memory/2026-04-18.md" (or \
