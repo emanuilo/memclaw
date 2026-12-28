@@ -6,18 +6,25 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
-# Every entry starts with such a heading, as `MemoryStore.save` writes it. A
-# "---" doesn't tell entries apart: the text of one may contain it too.
-_ENTRY_START = re.compile(r"^(?=## \d\d:\d\d - \w+$)", re.MULTILINE)
+# What tells the entries of a daily file apart: the heading `MemoryStore.save`
+# starts one with, and the "---" it ends one with. The user may type between.
+_ENTRY_EDGE = re.compile(r"^---$|^(?=## \d\d:\d\d - )", re.MULTILINE)
 # The first saves of a day can each add the title.
 _TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
 
 
 def split_entries(daily_text: str) -> list[str]:
     """The entries of a daily file, oldest first."""
-    blocks = _ENTRY_START.split(_TITLE.sub("", daily_text))
-    entries = (f"{block.strip()}\n".removesuffix("\n---\n").strip() for block in blocks)
-    return [entry for entry in entries if entry]
+    blocks = _ENTRY_EDGE.split(_TITLE.sub("", daily_text))
+    return [block.strip() for block in blocks if block.strip()]
+
+
+def _without_edges(content: str) -> str:
+    """*content* with nothing that would split its entry in two: a "---" line
+    becomes "***", the same in Markdown, and a heading like an entry's gets one
+    level lower."""
+    lines = content.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"^## (?=\d\d:\d\d - )", "### ", re.sub(r"^---$", "***", lines, flags=re.M), flags=re.M)
 
 
 class MemoryStore:
@@ -54,7 +61,7 @@ class MemoryStore:
         timestamp = now.strftime("%H:%M")
 
         entry = f"\n## {timestamp} - {entry_type.title()}\n\n"
-        entry += content.strip() + "\n"
+        entry += _without_edges(content.strip()) + "\n"
         if tags:
             entry += f"\nTags: {', '.join(tags)}\n"
         entry += "\n---\n"

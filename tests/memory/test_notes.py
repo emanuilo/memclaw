@@ -141,24 +141,23 @@ def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, 
     assert "From the bot" in text and "From another tool" in text
 
 
-def test_an_entry_keeps_its_project_when_its_text_has_a_rule(tmp_path: Path):
-    """Otherwise its first part would count as a note about the user."""
+def test_an_entry_keeps_its_project_whatever_its_text_looks_like(tmp_path: Path):
+    """A part cut off would count as a note about the user."""
     store, _ = _make_store(tmp_path)
-    store.save("Before\n---\nTags: project:fake\n---\nafter", tags=["project:atlas", "via:codex"])
-    path = store.save("Prefers tea", tags=["via:codex"])
+    store.save("Agenda\n---\n## 14:00 - Standup\r\n---\r\nDeploy", tags=["project:atlas", "via:codex"])
+    path = store.save("Prefers tea", entry_type="voice memo", tags=["via:codex"])
     with open(path, "a") as f:  # a second process can add the title again
         f.write("# Monday, December 28, 2026\n\n\n## 10:00 - Note\n\nNo tags\n\n---\n")
 
     entries = split_entries(path.read_text())
 
     assert [entry_project(entry) for entry in entries] == ["atlas", None, None]
-    assert "Before" in entries[0] and "after" in entries[0]
+    assert "Agenda\n***\n### 14:00 - Standup\n***\nDeploy" in entries[0]
 
 
-def test_text_typed_between_entries_doesnt_join_them():
-    """The first note would get the second one's project."""
+def test_text_typed_between_entries_is_a_note_of_its_own():
     entries = split_entries(
-        "# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nPrefers tea\n\n---\nBought milk\n"
+        "# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nA step\n\nTags: project:atlas\n\n---\nBought milk\n"
         "\n## 14:00 - Note\n\nA step\n\nTags: project:other\n\n---\n")
-    assert [entry_project(entry) for entry in entries] == [None, "other"]
-    assert "Prefers tea" in entries[0] and "Bought milk" in entries[0]
+    assert [entry_project(entry) for entry in entries] == ["atlas", None, "other"]
+    assert entries[1] == "Bought milk"

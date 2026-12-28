@@ -55,4 +55,6 @@ def test_no_project_outside_a_repository_or_without_git(tmp_path, monkeypatch):
 
 
 def test_a_project_written_by_hand_is_matched_by_its_name():
+    long_name = "x" * 79 + "-app"
+    assert entry_project(f"Tags: project:{long_name}") == entry_project(f"Tags: project:{'x' * 79}")
     assert entry_project("Launch moved\n\nTags: plan, project:Atlas App") == "atlas-app"

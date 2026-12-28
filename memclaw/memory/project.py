@@ -55,7 +55,7 @@ def _last_part(address: str) -> str:
 
 
 def _tag_safe(name: str) -> str | None:
-    return re.sub(r"[^\w.]+", "-", name.lower()).strip("-")[:80] or None
+    return re.sub(r"[^\w.]+", "-", name.lower())[:80].strip("-") or None
 
 
 def _git(folder: Path, *arguments: str) -> str:

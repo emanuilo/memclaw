@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -187,7 +188,7 @@ async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.chdir(repo)
     async with _connect(vault) as session:
-        repo.rename(tmp_path / "removed")  # the session outlives its worktree
+        shutil.rmtree(repo)  # the session outlives its worktree
         await _call(session, "memory_save", about="project", content="Run make first", tags=["a, project:evil"])
         await _call(session, "memory_save", about="user", content="Prefers tea", tags=["Project:evil"])
         assert "Run make first" in await _call(session, "memory_search", query="make")
@@ -195,6 +196,22 @@ async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent
     text = vault.config.daily_file().read_text()
     assert "Run make first\n\nTags: a, project:atlas, via:claude-code\n" in text
     assert "Prefers tea\n\nTags: via:claude-code\n" in text
+
+
+@pytest.mark.asyncio
+async def test_a_repository_created_during_the_session_counts(vault, tmp_path, monkeypatch):
+    folder = tmp_path / "atlas"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    async with _connect(vault) as session:
+        subprocess.run(["git", "init", "-q"], check=True)
+        await _call(session, "memory_save", about="project", content="Run make first")
+        shutil.rmtree(folder)
+    async with _connect(vault) as session:  # it also starts in a removed folder
+        await _call(session, "memory_save", about="project", content="No folder")
+
+    text = vault.config.daily_file().read_text()
+    assert "Tags: project:atlas, via:claude-code\n" in text and "Tags: via:claude-code\n" in text
 
 
 @pytest.mark.asyncio

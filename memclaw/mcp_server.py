@@ -109,9 +109,8 @@ _SAVE = Tool(
 
 def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
     """The MCP server over *vault*; without `memory_save` if *read_only*."""
-    # The client starts this process in the session's folder. Looked up now:
-    # a worktree can be removed before its session ends.
-    project = project_name(Path.cwd())
+    # For saves after the session's worktree was removed.
+    first_project = None if read_only else _current_project()
     server = Server("memclaw", version=__version__, instructions=_INSTRUCTIONS)
     tools = [_SEARCH, _READ] if read_only else [_SEARCH, _READ, _SAVE]
     offered = {tool.name for tool in tools}
@@ -132,7 +131,7 @@ def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
         elif name == _READ.name:
             text = _read(vault, arguments["path"])
         else:
-            about = project if arguments["about"] == "project" else None
+            about = _current_project() or first_project if arguments["about"] == "project" else None
             tags = with_project(arguments.get("tags", []), about)
             text = await _save(vault, arguments["content"], [*tags, _client_tag(server)])
         return [TextContent(type="text", text=text)]
@@ -209,6 +208,14 @@ async def _save(vault: MemoryVault, content: str, tags: list[str]) -> str:
         logger.exception("Indexing a saved note failed, the next search retries: {e}", e=type(exc).__name__)
         reply += " (not fully searchable yet; it will be soon)"
     return reply
+
+
+def _current_project() -> str | None:
+    """The project of the session: the client starts this process in its folder."""
+    try:
+        return project_name(Path.cwd())
+    except FileNotFoundError:  # the folder was removed
+        return None
 
 
 def _client_tag(server: Server) -> str:
