@@ -1,6 +1,7 @@
 """Tests for the Claude Agent SDK backend."""
 from __future__ import annotations
 
+import asyncio
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -175,7 +176,7 @@ class TestRunOneShot:
         ctx_factory, client = _mock_sdk_client("hello world")
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             text = await backend.run_one_shot(
-                system_prompt="be nice", user_message="hi",
+                task="consolidation", system_prompt="be nice", user_message="hi",
             )
         assert text == "hello world"
         # The user message reached the SDK exactly once.
@@ -192,7 +193,7 @@ class TestRunOneShot:
         )
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             with pytest.raises(RuntimeError, match="Connection refused"):
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
     @pytest.mark.asyncio
     async def test_error_result_raises(self, claude_config):
@@ -200,7 +201,7 @@ class TestRunOneShot:
         ctx_factory, _client = _mock_sdk_client("partial", is_error=True)
         with patch(_SDK_CLIENT, side_effect=ctx_factory):
             with pytest.raises(RuntimeError):
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
 
 def _executor(cfg):
@@ -659,6 +660,20 @@ class TestConsolidationEffort:
         assert claude_settings.resolve_consolidation(cfg) == ("claude-sonnet-5-5", "high")
 
 
+class TestLinkSummarySettings:
+    @pytest.mark.parametrize("model, effort, expected", [
+        ("", "", ("claude-sonnet-5-6", "low")),
+        ("", "high", ("claude-sonnet-5-6", "high")),
+        ("", "lowest", ("claude-sonnet-5-6", "low")),  # a typo counts as unset
+        ("claude-haiku-4-5", "", ("claude-haiku-4-5", None)),  # takes no effort
+        ("claude-opus-5", "medium", ("claude-opus-5", "medium")),
+    ])
+    def test_model_and_effort(self, claude_config, model, effort, expected):
+        cfg = claude_config(oauth="x")
+        cfg.claude.link_summary_model, cfg.claude.link_summary_effort = model, effort
+        assert claude_settings.resolve_link_summary(cfg) == expected
+
+
 class TestStatusRows:
     def test_configured_values_are_shown(self, claude_config):
         cfg = claude_config(api_key="k")
@@ -667,6 +682,7 @@ class TestStatusRows:
         assert ClaudeAgentBackend.status_rows(cfg) == [
             ("Model", "claude-opus-5"), ("Effort", "max"),
             ("Consolidation", "claude-opus-5-5 (medium)"),
+            ("Link summaries", "claude-sonnet-5-6 (low)"),
         ]
 
     def test_defaults_are_shown_when_unset(self, claude_config):
@@ -674,6 +690,7 @@ class TestStatusRows:
         assert rows == [
             ("Model", "claude-sonnet-5-5"), ("Effort", "medium"),
             ("Consolidation", "claude-opus-5-5 (medium)"),
+            ("Link summaries", "claude-sonnet-5-6 (low)"),
         ]
 
 
@@ -694,7 +711,7 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         assert seen["options"].model == "claude-opus-5"
         assert seen["options"].effort == "max"
@@ -714,10 +731,69 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         assert seen["options"].model == "claude-opus-5-5"
         assert seen["options"].effort == "medium"
+
+    @pytest.mark.asyncio
+    async def test_link_summaries_run_on_sonnet_whatever_the_other_models(self, claude_config):
+        cfg = claude_config(oauth="x")
+        cfg.claude.model = "claude-opus-5"
+        cfg.claude.effort = "max"
+        cfg.claude.consolidation_model = "claude-opus-5"
+        ctx_factory, _client = _mock_sdk_client("ok")
+        with patch(_SDK_CLIENT, side_effect=ctx_factory) as sdk:
+            await ClaudeAgentBackend(cfg).run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u")
+        options = sdk.call_args.kwargs["options"]
+        assert (options.model, options.effort) == ("claude-sonnet-5-6", "low")
+        assert options.tools == [] and not options.mcp_servers  # the page can't use any tool
+
+    @pytest.mark.asyncio
+    async def test_configured_link_summary_values_reach_the_sdk(self, claude_config):
+        cfg = claude_config(oauth="x")
+        cfg.claude.link_summary_model = "claude-opus-5"
+        cfg.claude.link_summary_effort = "high"
+        ctx_factory, _client = _mock_sdk_client("ok")
+        with patch(_SDK_CLIENT, side_effect=ctx_factory) as sdk:
+            await ClaudeAgentBackend(cfg).run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u")
+        options = sdk.call_args.kwargs["options"]
+        assert (options.model, options.effort) == ("claude-opus-5", "high")
+        assert options.tools == []
+
+    @pytest.mark.asyncio
+    async def test_a_second_cancel_does_not_interrupt_stopping_the_cli(self, claude_config):
+        """The SDK skips killing a hung CLI when its close is cancelled."""
+        started, stopped = asyncio.Event(), []
+
+        class HungClient:
+            def __init__(self, options):
+                pass
+
+            async def __aenter__(self):
+                try:
+                    started.set()
+                    await asyncio.sleep(60)
+                finally:
+                    await asyncio.sleep(0.05)
+                    stopped.append(True)
+
+            async def __aexit__(self, *exc):
+                pass
+
+        backend = ClaudeAgentBackend(claude_config(oauth="x"))
+        with patch(_SDK_CLIENT, HungClient):
+            call = asyncio.create_task(backend.run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u"))
+            await started.wait()
+            for _ in range(2):
+                call.cancel()
+                await asyncio.sleep(0.01)
+            assert call.cancelled() and not stopped
+            await backend.on_agent_shutdown()  # waits for the CLI to be gone
+        assert stopped
 
     @pytest.mark.asyncio
     async def test_one_shot_uses_the_fast_options(self, claude_config):
@@ -731,7 +807,7 @@ class TestOptionsCarryModelAndEffort:
             return ctx_factory()
 
         with patch(_SDK_CLIENT, side_effect=_capture):
-            await backend.run_one_shot(system_prompt="s", user_message="u")
+            await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
 
         options = seen["options"]
         assert options.setting_sources == []
@@ -1116,10 +1192,10 @@ class TestReplyReading:
             _result_message(result="ignored"),
         ])
         with patch(_SDK_CLIENT, return_value=client):
-            assert await backend.run_one_shot(system_prompt="s", user_message="u") == "ab"
+            assert await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u") == "ab"
         client = _ScriptedClient([_result_message(result="from result")])
         with patch(_SDK_CLIENT, return_value=client):
-            assert await backend.run_one_shot(system_prompt="s", user_message="u") == "from result"
+            assert await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u") == "from result"
 
     @pytest.mark.asyncio
     async def test_one_shot_errors(self, claude_config):
@@ -1132,10 +1208,10 @@ class TestReplyReading:
         ])
         with patch(_SDK_CLIENT, return_value=client):
             with pytest.raises(RuntimeError) as err:
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
         assert str(err.value) == f"Claude one-shot failed (rate_limit): {'E' * 200}"
         client = _ScriptedClient([_result_message(is_error=True, subtype="error_max_turns")])
         with patch(_SDK_CLIENT, return_value=client):
             with pytest.raises(RuntimeError) as err:
-                await backend.run_one_shot(system_prompt="s", user_message="u")
+                await backend.run_one_shot(task="consolidation", system_prompt="s", user_message="u")
         assert str(err.value) == "Claude one-shot failed (error_max_turns): "

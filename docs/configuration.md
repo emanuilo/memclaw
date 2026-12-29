@@ -27,7 +27,7 @@ Via [`claude-agent-sdk`](https://pypi.org/project/claude-agent-sdk/). The wizard
 
 Only one of the two is set at a time.
 
-The wizard then lets you pick a model from the list Anthropic offers your credential and, if the model supports it, an effort level. Pressing Enter keeps your current choice. The default is `claude-sonnet-5-5` at `medium` effort. Memory consolidation runs separately on `claude-opus-5-5` at `medium` effort.
+The wizard then lets you pick a model from the list Anthropic offers your credential and, if the model supports it, an effort level. Pressing Enter keeps your current choice. The default is `claude-sonnet-5-5` at `medium` effort. Memory consolidation runs separately on `claude-opus-5-5` at `medium` effort. Link summaries run on `claude-sonnet-5-6` at `low` effort. Both can be changed with the variables below.
 
 Each chat keeps one Claude Code process running and reuses it, so replies don't pay a start-up cost, and the conversation lives in a Claude Code session that is resumed after a restart. The CLI runs without your `~/.claude` settings, plugins or MCP servers, and with no built-in tools — only Memclaw's own.
 
@@ -41,17 +41,30 @@ Via [`cursor-sdk`](https://pypi.org/project/cursor-sdk/). Install with `uv tool 
 - Requests bill per token against your Cursor plan (or pay-as-you-go overage rates once your plan limit is reached), and the cost is logged with each turn.
 - One Cursor SDK bridge process serves all chats, and each chat keeps one local Cursor agent open across turns. The agent stores its conversation under `~/.cursor` and is resumed after a restart.
 
+### Models for background calls
+
+Two calls run outside your chat, on the same backend:
+
+| | Claude | Cursor |
+|---|---|---|
+| **Link summaries** | `CLAUDE_LINK_SUMMARY_MODEL` | the chat model |
+| **Memory consolidation** | `CLAUDE_CONSOLIDATION_MODEL` | the chat model |
+
+Neither gets Memclaw's tools. With Cursor, link summaries are skipped when the hooks that block its built-in tools aren't installed.
+
 ## Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `OPENAI_API_KEY` | Yes | Embeddings, link summaries and voice transcription |
+| `OPENAI_API_KEY` | Yes | Embeddings and voice transcription |
 | `CLAUDE_CODE_OAUTH_TOKEN` | One of these two | Claude subscription token from `claude setup-token` |
 | `ANTHROPIC_API_KEY` | One of these two | Anthropic API key (`sk-ant-…`), pay-as-you-go |
 | `CLAUDE_MODEL` | Optional | Claude model to run (defaults to `claude-sonnet-5-5`; also set by `/model`) |
 | `CLAUDE_EFFORT` | Optional | Effort level: `low`, `medium`, `high`, `xhigh`, or `max` (defaults to `medium` on the default model, otherwise the model decides; also set by `/effort`) |
 | `CLAUDE_CONSOLIDATION_MODEL` | Optional | Claude model for memory consolidation (defaults to `claude-opus-5-5`) |
 | `CLAUDE_CONSOLIDATION_EFFORT` | Optional | Effort for consolidation (defaults to `medium`) |
+| `CLAUDE_LINK_SUMMARY_MODEL` | Optional | Claude model for link summaries (defaults to `claude-sonnet-5-6`) |
+| `CLAUDE_LINK_SUMMARY_EFFORT` | Optional | Effort for link summaries (defaults to `low` on the default model, otherwise the model decides) |
 | `AGENT_BACKEND` | Optional | Agent SDK to use (defaults to `claude`; set to `cursor` for Cursor SDK) |
 | `MEMCLAW_PLATFORM` | Optional | Front-end the bare `memclaw` launches: `telegram`, `whatsapp`, `slack`, or `terminal` (defaults to `terminal`) |
 | `CURSOR_API_KEY` | For Cursor backend | Cursor API key from Dashboard → Integrations |

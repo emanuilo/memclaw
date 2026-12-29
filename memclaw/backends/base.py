@@ -3,8 +3,9 @@
 A backend wraps a specific agent SDK (Claude Agent SDK, Cursor SDK, OpenAI
 Agents SDK, ...) and exposes a uniform surface to MemclawAgent. The protocol
 is intentionally narrow: it covers one-shot text generation (used for memory
-consolidation), a full agentic turn with tool access (used for every user
-message), per-chat conversation sessions, and model / effort selection.
+consolidation and link summaries), a full agentic turn with tool access (used
+for every user message), per-chat conversation sessions, and model / effort
+selection.
 
 Conversations live in the backend's own session, keyed by a ``session_key``
 MemclawAgent derives from the chat. MemclawAgent persists the session id a
@@ -18,9 +19,10 @@ should need SDK-specific imports.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from loguru import logger
 
@@ -32,6 +34,10 @@ if TYPE_CHECKING:
     from ..config import MemclawConfig
     from ..tools import ToolExecutor
     from .model_selection import ModelInfo
+
+
+# What a one-shot call is for; the backend picks the model by it.
+OneShotTask = Literal["consolidation", "link_summary"]
 
 
 @dataclass
@@ -103,6 +109,51 @@ async def report_tool_step(
         await on_tool(ToolStep(index, name, describe_tool_call(name, args)))
     except Exception as exc:
         logger.debug("Progress callback failed: {exc}", exc=exc)
+
+
+class OneShotCalls:
+    """The one-shot calls a backend has running, each in its own task.
+
+    A caller that gives up (a time limit) gets control back at once, and the
+    call stops in the background. It is cancelled only once: a second cancel
+    would interrupt closing its CLI process or agent, and leave that running.
+    """
+
+    def __init__(self) -> None:
+        self._running: set[asyncio.Task] = set()
+        self._stopping: set[asyncio.Task] = set()
+        self._closed = False
+
+    async def run(self, call: Coroutine[Any, Any, str]) -> str:
+        if self._closed:
+            call.close()
+            raise RuntimeError("The agent backend is shut down")
+        task = asyncio.create_task(call)
+        self._running.add(task)
+        task.add_done_callback(self._forget)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self._stop(task)
+            raise
+
+    async def close(self) -> None:
+        """Stop the calls still running, wait until they are gone, and
+        refuse new ones (links waiting for their turn)."""
+        self._closed = True
+        calls = list(self._running)
+        for task in calls:
+            self._stop(task)
+        await asyncio.gather(*calls, return_exceptions=True)
+
+    def _stop(self, task: asyncio.Task) -> None:
+        if task not in self._stopping:
+            self._stopping.add(task)
+            task.cancel()
+
+    def _forget(self, task: asyncio.Task) -> None:
+        self._running.discard(task)
+        self._stopping.discard(task)
 
 
 @runtime_checkable
@@ -190,11 +241,16 @@ class AgentBackend(Protocol):
     async def run_one_shot(
         self,
         *,
+        task: OneShotTask,
         system_prompt: str,
         user_message: str,
     ) -> str:
         """Single-turn, tool-free LLM call. Returns the response text; raises
-        if the call failed, rather than returning an error message as text."""
+        if the call failed, rather than returning an error message as text.
+
+        A "link_summary" message holds the text of a web page, which nobody
+        vetted: a backend that can't be sure the call has no tools must raise.
+        """
         ...
 
     async def run_turn(self, request: TurnRequest, tool_executor: "ToolExecutor") -> TurnResult:
@@ -243,4 +299,4 @@ class AgentBackend(Protocol):
 
 # Subclasses register themselves through this attribute name; see
 # memclaw/backends/__init__.py.
-__all__ = ["AgentBackend", "TurnRequest", "TurnResult"]
+__all__ = ["AgentBackend", "OneShotCalls", "OneShotTask", "TurnRequest", "TurnResult"]

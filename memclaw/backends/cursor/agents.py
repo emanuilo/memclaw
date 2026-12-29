@@ -81,10 +81,13 @@ def agent_options(
 
 async def prompt_once(prompt: str, options: Any, client: Any) -> str:
     """Run *prompt* on a throwaway agent on the shared bridge (created, run,
-    closed) and return its reply text."""
+    closed) and return its reply text. Raises if the run didn't finish: what
+    text it has is then an error or half an answer."""
     from cursor_sdk import AsyncAgent  # optional dependency (cursor-sdk)
 
     result = await AsyncAgent.prompt(prompt, options, client=client)
+    if result.status != "finished":
+        raise RuntimeError(f"Cursor run ended with status {result.status!r}")
     return extract_run_text(result)
 
 

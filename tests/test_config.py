@@ -73,6 +73,8 @@ def test_every_setting_is_read_from_its_variable(tmp_path: Path, monkeypatch):
     assert cfg.openai.api_key == "v-OPENAI_API_KEY"
     assert cfg.claude.oauth_token == "v-CLAUDE_CODE_OAUTH_TOKEN"
     assert cfg.claude.consolidation_effort == "v-CLAUDE_CONSOLIDATION_EFFORT"
+    assert cfg.claude.link_summary_model == "v-CLAUDE_LINK_SUMMARY_MODEL"
+    assert cfg.claude.link_summary_effort == "v-CLAUDE_LINK_SUMMARY_EFFORT"
     assert cfg.cursor.mcp_http_port == 1234
     assert cfg.telegram.allowed_user_ids == "v-ALLOWED_USER_IDS"
     assert cfg.slack.allowed_users == "v-SLACK_ALLOWED_USERS"

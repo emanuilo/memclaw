@@ -1,9 +1,8 @@
 """The one module that talks to OpenAI.
 
-Memclaw uses three OpenAI capabilities:
+Memclaw uses two OpenAI capabilities:
 
   - embeddings (text-embedding-3-small) — search/storage
-  - chat (gpt-5-mini)                   — link summarization
   - audio.transcriptions (whisper-1)    — voice messages
 
 Everything else calls `OpenAIClient`. A brand-new project on the OpenAI
@@ -19,7 +18,6 @@ from dataclasses import dataclass
 
 from openai import AsyncOpenAI
 
-CHAT_MODEL = "gpt-5-mini"
 EMBEDDING_MODEL = "text-embedding-3-small"
 WHISPER_MODEL = "whisper-1"
 
@@ -42,19 +40,6 @@ class OpenAIClient:
         )
         return result.text
 
-    async def chat(self, messages: list) -> str:
-        """A short answer from the small chat model ("" if it gives none).
-
-        *messages* are OpenAI chat messages: ``{"role": ..., "content": ...}``.
-        """
-        response = await self._sdk.chat.completions.create(
-            model=CHAT_MODEL,
-            messages=messages,
-            reasoning_effort="low",
-            max_completion_tokens=300,
-        )
-        return response.choices[0].message.content or ""
-
     async def close(self) -> None:
         await self._sdk.close()
 
@@ -73,16 +58,14 @@ class ProbeOutcome:
 @dataclass
 class ProbeReport:
     embedding: ProbeOutcome
-    chat: ProbeOutcome
     whisper: ProbeOutcome
 
     @property
     def all_ok(self) -> bool:
-        return self.embedding.ok and self.chat.ok and self.whisper.ok
+        return self.embedding.ok and self.whisper.ok
 
     def __iter__(self):
         yield self.embedding
-        yield self.chat
         yield self.whisper
 
 
@@ -107,14 +90,6 @@ async def _probe_embedding(client: OpenAIClient) -> ProbeOutcome:
         return ProbeOutcome("Embeddings (search)", EMBEDDING_MODEL, True)
     except Exception as exc:
         return ProbeOutcome("Embeddings (search)", EMBEDDING_MODEL, False, _short(exc))
-
-
-async def _probe_chat(client: OpenAIClient) -> ProbeOutcome:
-    try:
-        await client.chat([{"role": "user", "content": "ok"}])
-        return ProbeOutcome("Chat (link summaries)", CHAT_MODEL, True)
-    except Exception as exc:
-        return ProbeOutcome("Chat (link summaries)", CHAT_MODEL, False, _short(exc))
 
 
 async def _probe_whisper(client: OpenAIClient) -> ProbeOutcome:
@@ -143,8 +118,7 @@ async def probe_openai(api_key: str) -> ProbeReport:
     client = OpenAIClient(api_key)
     try:
         embedding = await _probe_embedding(client)
-        chat = await _probe_chat(client)
         whisper = await _probe_whisper(client)
     finally:
         await client.close()
-    return ProbeReport(embedding=embedding, chat=chat, whisper=whisper)
+    return ProbeReport(embedding=embedding, whisper=whisper)

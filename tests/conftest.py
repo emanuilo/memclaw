@@ -64,7 +64,8 @@ def isolate_claude_env(monkeypatch):
     """
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
                  "ANTHROPIC_AUTH_TOKEN", "CLAUDE_MODEL", "CLAUDE_EFFORT",
-                 "CLAUDE_CONSOLIDATION_MODEL", "CLAUDE_CONSOLIDATION_EFFORT"):
+                 "CLAUDE_CONSOLIDATION_MODEL", "CLAUDE_CONSOLIDATION_EFFORT",
+                 "CLAUDE_LINK_SUMMARY_MODEL", "CLAUDE_LINK_SUMMARY_EFFORT"):
         monkeypatch.delenv(name, raising=False)
 
 

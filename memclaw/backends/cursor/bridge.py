@@ -11,6 +11,8 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from ..base import OneShotCalls
+
 
 async def drain_stderr(stream: asyncio.StreamReader) -> None:
     """Keep reading the bridge's stderr. The SDK only reads it until the
@@ -41,7 +43,9 @@ class CursorBridge:
     def __init__(self, cwd: str) -> None:
         self._cwd = cwd
         self.client: Any = None  # launched lazily
+        self.one_shots = OneShotCalls()  # the ones running on it
         self._lock = asyncio.Lock()
+        self._launching: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()  # stderr drains
 
     async def launch(self) -> Any:
@@ -75,8 +79,35 @@ class CursorBridge:
                     logger.warning("Cursor SDK bridge exited ({rc}); relaunching", rc=process.returncode)
                     await self.drop(client)
             if self.client is None:
-                self.client = await self.launch()
+                self.client = await self._launched()
             return self.client
+
+    async def _launched(self) -> Any:
+        """A new bridge's client. A caller that gives up (a link summary's
+        time limit) doesn't stop the launch, which would leave the process
+        running with nobody to close it: the next caller picks it up."""
+        if self._launching is None:
+            self._launching = asyncio.create_task(self.launch())
+            self._launching.add_done_callback(self._launch_ended)
+        return await asyncio.shield(self._launching)
+
+    def _launch_ended(self, launch: asyncio.Task) -> None:
+        """Keep the new client, or after a failure let the next caller try
+        again, also when nobody is waiting for this launch any more."""
+        self._launching = None
+        if not launch.cancelled() and launch.exception() is None:
+            self.client = launch.result()
+
+    async def close(self) -> None:
+        """Shut the bridge down, also one that is still starting."""
+        await self.one_shots.close()
+        if self._launching is not None:
+            try:
+                await self.get()
+            except Exception as exc:
+                logger.exception("The Cursor SDK bridge failed to start: {exc}", exc=exc)
+        if self.client is not None:
+            await self.drop(self.client)
 
     async def drop(self, client: Any) -> None:
         """Shut *client*'s bridge down; the next call launches a new one."""

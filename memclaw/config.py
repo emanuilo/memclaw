@@ -98,7 +98,7 @@ class Settings:
 
 @dataclass
 class OpenAISettings(Settings):
-    # Embeddings, link summaries, image descriptions and voice transcription.
+    # Embeddings and voice transcription.
     api_key: str = setting(
         "OPENAI_API_KEY", secret=True, required=True,
         prompt="OpenAI API key (for embeddings + voice transcription)",
@@ -134,6 +134,9 @@ class ClaudeSettings(Settings):
     # Memory consolidation is a rare one-shot call where a stronger model pays off.
     consolidation_model: str = setting("CLAUDE_CONSOLIDATION_MODEL")
     consolidation_effort: str = setting("CLAUDE_CONSOLIDATION_EFFORT")
+    # Link summaries run while the user waits, so they don't follow the chat model.
+    link_summary_model: str = setting("CLAUDE_LINK_SUMMARY_MODEL")
+    link_summary_effort: str = setting("CLAUDE_LINK_SUMMARY_EFFORT")
 
 
 @dataclass

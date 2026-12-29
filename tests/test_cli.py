@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
@@ -39,8 +40,11 @@ class _OneShotBackend:
     def is_configured(cls, config):
         return True
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
+    async def run_one_shot(self, *, task: str, system_prompt: str, user_message: str) -> str:
         return "# Personal Memory\n\n## Key Facts\n- Consolidated\n\n## Index\n"
+
+    async def on_agent_shutdown(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -129,6 +133,16 @@ def test_consolidate_runs_with_the_chosen_backend(tmp_path: Path, fake_backend):
 
     assert "Consolidation complete." in output
     assert "- Consolidated" in (memory / "MEMORY.md").read_text()
+
+
+def test_consolidate_shuts_the_backend_down_also_when_it_fails(
+    tmp_path: Path, fake_backend, monkeypatch,
+):
+    shutdown = AsyncMock()
+    monkeypatch.setattr(_OneShotBackend, "on_agent_shutdown", shutdown)
+    monkeypatch.setattr("memclaw.cli.MemoryVault.consolidate", AsyncMock(side_effect=OSError("full")))
+    _run(tmp_path, "consolidate", exit_code=1)
+    shutdown.assert_awaited_once()
 
 
 def test_consolidate_with_nothing_to_do(tmp_path: Path, fake_backend):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from ..base import TurnRequest, TurnResult
+from ..base import OneShotCalls, OneShotTask, TurnRequest, TurnResult
 from ..model_selection import ModelInfo, ModelSelectionMixin
 from .cli import ClaudeCli
 from .configure import ask_claude_settings
@@ -21,7 +21,9 @@ from .settings import (
     fit_effort,
     resolve_consolidation,
     resolve_effort,
+    resolve_link_summary,
     resolve_model,
+    resolve_one_shot,
 )
 
 if TYPE_CHECKING:
@@ -48,6 +50,7 @@ class ClaudeAgentBackend(ModelSelectionMixin):
         # Subscription billing → no per-message dollar figure in logs.
         self.bills_per_token = claude_auth_mode(config) == "api_key"
         self._cli = ClaudeCli(config, bills_per_token=self.bills_per_token)
+        self._one_shots = OneShotCalls()
 
     # -- Configuration ---------------------------------------------------
 
@@ -68,10 +71,12 @@ class ClaudeAgentBackend(ModelSelectionMixin):
     @classmethod
     def status_rows(cls, config: "MemclawConfig") -> list[tuple[str, str]]:
         consolidation_model, consolidation_effort = resolve_consolidation(config)
+        link_model, link_effort = resolve_link_summary(config)
         return [
             ("Model", resolve_model(config)),
             ("Effort", resolve_effort(config) or "default"),
             ("Consolidation", f"{consolidation_model} ({consolidation_effort or 'default'})"),
+            ("Link summaries", f"{link_model} ({link_effort or 'default'})"),
         ]
 
     @classmethod
@@ -93,6 +98,7 @@ class ClaudeAgentBackend(ModelSelectionMixin):
         pass
 
     async def on_agent_shutdown(self) -> None:
+        await self._one_shots.close()
         await self._cli.close_all()
 
     async def reset_session(self, session_key: str) -> None:
@@ -143,14 +149,14 @@ class ClaudeAgentBackend(ModelSelectionMixin):
     async def run_one_shot(
         self,
         *,
+        task: OneShotTask,
         system_prompt: str,
         user_message: str,
     ) -> str:
-        # Only memory consolidation uses one-shot calls.
-        model, effort = resolve_consolidation(self.config)
-        return await self._cli.ask_once(
+        model, effort = resolve_one_shot(self.config, task)
+        return await self._one_shots.run(self._cli.ask_once(
             model=model, effort=effort, system_prompt=system_prompt, user_message=user_message,
-        )
+        ))
 
     async def run_turn(self, request: TurnRequest, tool_executor: "ToolExecutor") -> TurnResult:
         result = await self._cli.run_turn(

@@ -69,3 +69,11 @@ def install_hooks(memory_dir: Path, *, log_ready: bool = False) -> None:
         "Built-in Cursor tools may be used until hooks are installed.",
         status=status,
     )
+
+
+def require_hooks(memory_dir: Path) -> None:
+    """Raise unless the hooks that restrict the agent to Memclaw's tools are
+    in place."""
+    status = cursor_hooks_status(memory_dir)
+    if not status.startswith("ready"):
+        raise RuntimeError(f"Cursor tool-restriction hooks are not ready ({status})")

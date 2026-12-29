@@ -41,7 +41,7 @@ class FakeBackend:
     one_shot_response: str = ""
     one_shot_calls: list[dict[str, Any]] = field(default_factory=list)
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
+    async def run_one_shot(self, *, task: str, system_prompt: str, user_message: str) -> str:
         self.one_shot_calls.append({"system": system_prompt, "user": user_message})
         return self.one_shot_response
 

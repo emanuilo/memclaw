@@ -16,7 +16,7 @@ class _OneShot:
         self.reply = reply
         self.calls = 0
 
-    async def run_one_shot(self, *, system_prompt: str, user_message: str) -> str:
+    async def run_one_shot(self, *, task: str, system_prompt: str, user_message: str) -> str:
         self.calls += 1
         return self.reply
 

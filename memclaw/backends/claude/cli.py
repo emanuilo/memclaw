@@ -93,7 +93,7 @@ class ClaudeCli:
         self, *, model: str, effort: str | None, system_prompt: str, max_turns: int, **extra: Any,
     ) -> ClaudeAgentOptions:
         """The locked-down CLI options every call shares (chat sessions and
-        consolidation alike), plus *extra*."""
+        one-shot calls alike), plus *extra*."""
         return ClaudeAgentOptions(
             env=self._env,
             model=model,
