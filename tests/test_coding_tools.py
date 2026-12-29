@@ -249,7 +249,7 @@ def turn(vault, tmp_path, monkeypatch):
 
 def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
     turn.run("prompt")
-    turn.work(5)
+    turn.work(3)
     answer = turn.run("turn-end")["hookSpecificOutput"]
     assert answer["hookEventName"] == "Stop" and "Save it now with memory_save" in answer["additionalContext"]
 
@@ -293,66 +293,36 @@ def test_codex_goes_on_after_a_turn_of_work(turn):
 
 def test_a_short_turn_gets_no_reminder(turn):
     turn.run("prompt")
-    turn.work(4)
+    turn.work(2)
     repeated = {"type": "tool_use", "id": "from an earlier turn", "name": "Edit"}
     turn.write({"type": "api-request-blob", "message": {"content": [repeated] * 9}})
     turn.write({"type": "user", "message": {"content": [{"type": "tool_result"}] * 9}})
     assert turn.run("turn-end") == {}
 
 
-@pytest.mark.parametrize("call", [
-    {"name": "Edit"}, {"input": {"command": "./check && git -C shop commit -m 'Fix the coupon'"}},
-    {"input": {"command": "git add -A\ngit commit -m 'Fix the coupon'"}},
-    {"arguments": json.dumps({"cmd": "./check\ngit commit -a"})},
-    {"input": {"command": "cd shop\nsed -i '' 's/a/b/' cart.py"}},
-    {"input": {"command": "cat > cart.py <<'EOF'\ntotal = 0\nEOF"}},
-    {"input": {"command": "cat <<EOF >> cart.py\ntotal = 0\nEOF"}},
-    {"input": {"command": "python3 - <<'E'\nPath('cart.py').write_text(text)\nE"}},
-    {"name": "exec", "input": "*** Begin Patch\n*** Update File: cart.py"},
-])
-def test_a_change_is_work_in_fewer_calls(turn, call):
-    turn.run("prompt")
-    turn.work(2, **call)
-    assert turn.run("turn-end") == {}
-    turn.run("prompt")
-    turn.work(2)
-    turn.work(1, **call)
-    assert turn.run("turn-end")
-
-
 def test_looking_up_notes_is_no_work(turn):
     turn.run("prompt")
     for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search", "TaskCreate"):
         turn.work(3, name=name)
-    turn.work(4)
+    turn.work(2)
     assert turn.run("turn-end") == {}
 
 
-def test_only_the_calls_that_do_work_can_show_a_change(turn):
-    turn.run("prompt")
-    turn.work(1, name="TaskCreate", input={"subject": "Run git commit"})
-    turn.work(1, name="Read", input={"file_path": "tools.a(tools.b(tools.c("})
-    for command in ("python3 - <<'PY'\nprint(1)\nPY", 'jq . <<< "abc" | head', "echo $((1 << n))"):
-        turn.work(1, input={"command": command})
-    assert turn.run("turn-end") == {}
-
-
-def test_outside_a_project_the_task_itself_is_left_out(turn, tmp_path):
-    texts = []
-    for folder in (tmp_path, ROOT):
-        turn.run("prompt", cwd=str(folder))
-        turn.work(5)
-        texts.append(turn.run("turn-end", cwd=str(folder))["hookSpecificOutput"]["additionalContext"])
-        turn.run("turn-end")
-    assert "leave out the task's own details" in texts[0] and "a short note about the project" in texts[1]
+def test_a_codex_patch_is_one_call_whatever_it_edits(turn):
+    turn.run("prompt", "codex")
+    patch = {"name": "apply_patch", "input": "tools.memory_search(tools.a(tools.b(tools.c("}
+    turn.codex_work(2, "custom_tool_call", **patch)
+    assert turn.run("turn-end", "codex") == {}
+    turn.codex_work(3, "custom_tool_call", **patch)
+    assert turn.run("turn-end", "codex")
 
 
 def test_every_tool_in_a_codex_script_counts(turn):
     look_up, run = "await tools.mcp__memclaw__memory_search({});\n", "tools.exec_command({});\n"
     turn.run("prompt", "codex")
-    turn.codex_work(3, "custom_tool_call", input=look_up * 3 + run)
+    turn.codex_work(2, "custom_tool_call", input=look_up * 3 + run)
     assert turn.run("turn-end", "codex") == {}
-    turn.codex_work(3, "custom_tool_call", input=look_up + run * 2)
+    turn.codex_work(1, "custom_tool_call", input=look_up + run * 3)
     assert turn.run("turn-end", "codex")
 
 

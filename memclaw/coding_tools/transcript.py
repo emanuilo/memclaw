@@ -13,22 +13,14 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-# From this many tool calls on, a turn did work worth a reminder: fewer is a
-# question answered, or a look at how something is going. An agent that puts
-# several commands in one call needs fewer to change something.
-_CALLS_OF_WORK = 5
-_CALLS_OF_A_CHANGE = 3
+# From this many tool calls on, a turn did work worth a reminder: fewer is
+# mostly a question answered. No more, because an agent often reads, edits,
+# tests and commits in three commands.
+_CALLS_OF_WORK = 3
 
 # How Codex names its tool calls.
 _CODEX_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 
-# These patterns search a call written as JSON. There, a line break before a
-# command is a backslash and an "n".
-_CHANGE = re.compile(
-    r'"name": "(?:Edit|Write|NotebookEdit)"|\*\*\* Begin Patch'
-    r"|(?:\b|\\n)(?:git (?:-\S+ \S+ )*commit\b|sed -i)"
-    # `cat > file <<EOF`, `cat <<EOF > file`, and a Python script that writes
-    r"|(?:>|\btee\b) ?[^|;&<>]+<<-?\s*[\\'\"]*[A-Za-z_]|<<-?\s*[\\'\"]*\w+[\\'\"]* *>|\.write(?:_text)?\(")
 # A subagent's work is in a transcript of its own.
 _DELEGATIONS = {"Agent", "Task", "spawn_agent"}
 # Tools that do no work: they read the user's notes, or keep track of it.
@@ -42,21 +34,14 @@ def did_work(transcript: Path, start: int) -> bool:
         call.get("id") or call.get("call_id"): call
         for entry in _entries(transcript, start) for call in _tool_calls(entry)
     }
-    work: list[str] = []
-    changed = False
-    for call in calls.values():
-        tools = [tool for tool in _tools(call) if not _NO_WORK.fullmatch(tool)]
-        work += tools
-        changed = changed or bool(tools and _CHANGE.search(json.dumps(call)))
-    if _DELEGATIONS.intersection(work):
-        return True
-    return len(work) >= (_CALLS_OF_A_CHANGE if changed else _CALLS_OF_WORK)
+    work = [tool for call in calls.values() for tool in _tools(call) if not _NO_WORK.fullmatch(tool)]
+    return len(work) >= _CALLS_OF_WORK or bool(_DELEGATIONS.intersection(work))
 
 
 def _tools(call: dict) -> list[str]:
     """The tools a call uses: several, if it is a script of Codex."""
     scripted = []
-    if call.get("type") == "custom_tool_call":
+    if call.get("type") == "custom_tool_call" and call.get("name") == "exec":
         scripted = re.findall(r"\btools\.(\w+)\(", str(call.get("input")))
     return scripted or [call.get("name") or ""]
 
