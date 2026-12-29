@@ -356,12 +356,6 @@ def claude_code_folder() -> str | None:
     return os.environ.get("CLAUDE_PROJECT_DIR")
 
 
-def claude_code_runs_in_a_script() -> bool:
-    """Whether a program started the Claude Code session that runs a hook, as
-    `claude -p` or with the Agent SDK."""
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
-
-
 def use_own_environment() -> None:
     """Make `own_environment()` this process's, for all it does and starts."""
     env = own_environment()

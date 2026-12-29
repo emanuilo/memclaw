@@ -1,10 +1,9 @@
 """Tests for `memclaw-hook` and the plugin that runs it: what a coding tool
-gets when a session starts, when it's nudged to save, and when finished
+gets when a session starts, the line that asks for a save, and when finished
 days are consolidated."""
 from __future__ import annotations
 
 import io
-import itertools
 import json
 import re
 import subprocess
@@ -48,9 +47,9 @@ def started(monkeypatch) -> list[list[str]]:
 @pytest.fixture
 def hook(vault, started, monkeypatch, capsys):
     """Run a hook as a tool does; returns the text for the agent's context."""
-    def _run(event: str, tool: str = "claude-code", session: str = "s1", cwd: str = "/", **fields) -> str:
+    def _run(event: str, tool: str = "claude-code", cwd: str = "/") -> str:
         monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session, "cwd": cwd, **fields})))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": cwd})))
         coding_tools.main()
         out = capsys.readouterr().out
         if not out:
@@ -184,8 +183,8 @@ def test_a_finished_day_is_consolidated_with_the_tools_own_login(vault, hook, st
 
 def test_consolidation_starts_at_most_once_an_hour(vault, hook, started):
     _note(vault, YESTERDAY, "a note")
-    hook("memory", session="s1")
-    hook("memory", session="s2")
+    hook("memory")
+    hook("memory")
     assert len(started) == 1
 
 
@@ -195,264 +194,29 @@ def test_nothing_is_consolidated_before_the_day_is_over(vault, hook, started):
     assert started == []
 
 
-# ── The nudge after a turn ──────────────────────────────────────────
+# ── The line that asks for a save ───────────────────────────────────
 
 
-def test_a_session_id_cant_leave_the_folder(vault, hook):
-    hook("prompt", session="../../evil")
-    assert {p.name for p in (vault.memory_dir / ".coding-tools").iterdir()} == {"turn-evil"}
-
-
-@pytest.fixture
-def turn(vault, tmp_path, monkeypatch):
-    """A session with a transcript. Answers with what the tool gets when a turn ends."""
-    transcript = tmp_path / "transcript.jsonl"
-    ids = itertools.count()
-    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
-
-    def _run(event: str, tool: str = "claude-code", **fields) -> dict:
-        given = {"session_id": "s1", "transcript_path": str(transcript), **fields}
-        ran = io.StringIO()
-        monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
-        monkeypatch.setattr(sys, "stdout", ran)
-        coding_tools.main()
-        return json.loads(ran.getvalue() or "{}")
-
-    def _write(entry: dict) -> None:
-        with open(transcript, "a") as lines:
-            lines.write(json.dumps(entry) + "\n")
-
-    def _work(calls: int, **call) -> None:
-        for _ in range(calls):
-            use = {"type": "tool_use", "id": str(next(ids)), "name": "Bash", **call}
-            _write({"type": "assistant", "message": {"content": [use]}})
-
-    def _codex_work(calls: int, kind: str = "function_call", **call) -> None:
-        for _ in range(calls):
-            use = {"type": kind, "call_id": str(next(ids)), "name": "exec", **call}
-            _write({"type": "response_item", "payload": use})
-    return SimpleNamespace(run=_run, work=_work, codex_work=_codex_work, write=_write)
-
-
-def test_a_turn_of_work_without_a_save_is_followed_by_one_nudge(turn):
-    turn.run("prompt")
-    turn.work(3)
-    answer = turn.run("turn-end")["hookSpecificOutput"]
-    assert answer["hookEventName"] == "Stop" and "memory_save" in answer["additionalContext"]
-
-    turn.work(9)  # the step the nudge added
-    assert turn.run("turn-end") == {}
-    assert turn.run("turn-end") == {}
-
-
-def test_work_left_open_gets_one_more_nudge_when_a_short_turn_finishes_it(turn):
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-    assert turn.run("turn-end") == {}  # the agent: not done yet
-    turn.run("prompt")
-    assert turn.run("turn-end") == {}  # only talk
-    turn.run("prompt")
-    turn.work(1)  # "looks good, commit it"
-    assert turn.run("turn-end")
-    assert turn.run("turn-end") == {}
-    turn.run("prompt")
-    turn.work(1)
-    assert turn.run("turn-end") == {}
-
-
-def test_after_a_nudges_save_a_short_turn_gets_none(turn):
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-    turn.run("saved")
-    assert turn.run("turn-end") == {}
-    turn.run("prompt")
-    turn.work(1)
-    assert turn.run("turn-end") == {}
-
-
-def test_a_folder_without_git_or_a_removed_worktree_is_nudged_too(turn, tmp_path):
-    for folder in (tmp_path, tmp_path / "removed"):
-        turn.run("prompt", cwd=str(folder))
-        turn.work(2)
-        assert turn.run("turn-end", cwd=str(folder)) == {}
-        turn.work(3)
-        assert turn.run("turn-end", cwd=str(folder))
-        turn.run("saved")
-
-
-def test_there_is_no_nudge_without_a_project(turn, tmp_path):
-    """Its note would show in every later session."""
-    (tmp_path / ".git").mkdir()  # not one git can read
-    for folder in ("/", str(tmp_path)):
-        turn.run("prompt", cwd=folder)
-        turn.work(5)
-        assert turn.run("turn-end", cwd=folder) == {}
-
-
-def test_work_another_hook_asked_for_counts_too(turn):
-    turn.run("prompt")
-    turn.work(2)
-    assert turn.run("turn-end") == {}
-    turn.work(5)
-    assert turn.run("turn-end", stop_hook_active=True)
-
-
-def test_interrupted_work_still_counts(turn):
-    turn.run("prompt")
-    turn.work(5)
-    turn.run("prompt")  # no turn-end: the user pressed Esc
-    turn.work(1)
-    assert turn.run("turn-end")
-
-
-def test_an_interrupted_nudge_doesnt_silence_the_next_turn(turn):
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-
-
-def test_codex_goes_on_after_a_turn_of_work(turn):
-    turn.run("prompt", "codex")
-    turn.codex_work(3)
-    turn.codex_work(2, "custom_tool_call")
-    answer = turn.run("turn-end", "codex")
-    assert answer["decision"] == "block" and "memory_save" in answer["reason"]
-
-
-def test_a_short_turn_gets_no_nudge(turn):
-    turn.run("prompt")
-    turn.work(2)
-    repeated = {"type": "tool_use", "id": "from an earlier turn", "name": "Edit"}
-    turn.write({"type": "api-request-blob", "message": {"content": [repeated] * 9}})
-    turn.write({"type": "user", "message": {"content": [{"type": "tool_result"}] * 9}})
-    assert turn.run("turn-end") == {}
-
-
-def test_looking_up_and_saving_notes_is_no_work(turn):
-    turn.run("prompt")
-    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search",
-                 "mcp__plugin_memclaw_memclaw__memory_save", "TaskCreate"):
-        turn.work(3, name=name)
-    turn.work(2)
-    assert turn.run("turn-end") == {}
-
-
-def test_a_codex_patch_is_one_call_whatever_it_edits(turn):
-    turn.run("prompt", "codex")
-    patch = {"name": "apply_patch", "input": "tools.memory_search(tools.a(tools.b(tools.c("}
-    turn.codex_work(2, "custom_tool_call", **patch)
-    assert turn.run("turn-end", "codex") == {}
-    turn.codex_work(3, "custom_tool_call", **patch)
-    assert turn.run("turn-end", "codex")
-
-
-def test_every_tool_in_a_codex_script_counts(turn):
-    look_up, run = "await tools.mcp__memclaw__memory_search({});\n", "tools.exec_command({});\n"
-    turn.run("prompt", "codex")
-    turn.codex_work(2, "custom_tool_call", input=look_up * 3 + run)
-    assert turn.run("turn-end", "codex") == {}
-    turn.codex_work(1, "custom_tool_call", input=look_up + run * 3)
-    assert turn.run("turn-end", "codex")
-
-
-def test_a_subagents_work_counts_once_it_is_done(turn):
-    turn.run("prompt")
-    turn.work(1, name="Agent")
-    assert turn.run("turn-end", background_tasks=[{"type": "subagent", "status": "running"}]) == {}
-    turn.run("prompt")  # Claude Code's own, when the subagent is done
-    assert turn.run("turn-end", background_tasks=[{"type": "shell", "status": "running"}])
-
-
-@pytest.mark.parametrize("damaged", ["", "120454", '{"other": 1}'])
-def test_a_damaged_turn_file_doesnt_stop_the_nudges(turn, vault, damaged):
-    turn.run("prompt")
-    (vault.memory_dir / ".coding-tools" / "turn-s1").write_text(damaged)
-    assert turn.run("turn-end") == {}
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-
-
-def test_a_turn_that_saved_gets_no_nudge(turn):
-    turn.run("prompt")
-    turn.work(5)
-    turn.run("saved")
-    turn.work(9)
-    assert turn.run("turn-end") == {}
-
-
-def test_a_saved_preference_doesnt_replace_the_project_note(turn):
-    turn.run("prompt")
-    turn.work(5)
-    turn.run("saved", tool_input={"about": "user", "content": "Prefers tabs"})
-    assert turn.run("turn-end")
-    turn.run("saved", tool_input={"about": "project", "content": "Fixed the cart"})
-    turn.work(5)
-    assert turn.run("turn-end") == {}
-
-
-def test_only_the_turns_own_work_counts(turn):
-    turn.work(9)
-    turn.run("prompt")
-    turn.work(1)
-    assert turn.run("turn-end") == {}
-    turn.work(5)  # woken by a background task: no prompt
-    assert turn.run("turn-end")
-
-
-def test_prompts_and_saves_add_no_text(turn):
-    for _ in range(4):
-        assert turn.run("prompt") == {}
-        turn.work(5)
-    assert turn.run("saved") == {}
-
-
-def test_a_script_gets_the_agents_answer_last(turn, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end") == {}
-
-
-@pytest.mark.parametrize("started_by, nudges", [(["exec", "user"], True), (["user", "exec"], False)])
-def test_codex_can_go_on_with_a_scripts_session(turn, started_by, nudges):
-    """`codex exec resume`, or the other way around: the last turn decides."""
-    for trigger in started_by:
-        turn.write({"type": "event_msg", "payload": {
-            "type": "task_started", "turn_attribution": {"turn_trigger": trigger}}})
-    turn.run("prompt", "codex")
-    turn.codex_work(5)
-    assert bool(turn.run("turn-end", "codex")) is nudges
-
-
-def test_an_older_codex_only_says_what_started_the_session(turn):
-    turn.write({"type": "session_meta", "payload": {"source": "exec"}})
-    turn.write({"type": "event_msg", "payload": {"type": "task_started"}})
-    turn.run("prompt", "codex")
-    turn.codex_work(5)
-    assert turn.run("turn-end", "codex") == {}
-
-
-@pytest.mark.parametrize("path", [None, "/missing.jsonl"])
-def test_without_a_transcript_the_turn_just_ends(turn, path):
-    turn.run("prompt", transcript_path=path)
-    assert turn.run("turn-end", transcript_path=path) == {}
+@pytest.mark.parametrize("tool", ["claude-code", "codex"])
+def test_every_start_of_a_session_brings_the_line_and_a_resumed_one_only_that(hook, tool):
+    groups = json.loads((ROOT / "plugin" / "hooks" / f"{tool}.json").read_text())["hooks"]["SessionStart"]
+    events = {source: [event for group in groups if source in group["matcher"].split("|")
+                       for h in group["hooks"] for event in re.findall(r"memclaw-hook ([\w-]+)", h["command"])]
+              for source in ("startup", "clear", "compact", "resume")}
+    assert events.pop("resume") == ["save-line"]
+    assert all(each == ["memory", "recent-notes", "save-line"] for each in events.values())
+    line = hook("save-line", tool=tool)
+    assert "memory_save" in line and "\n" not in line
 
 
 # ── The command and the plugin ──────────────────────────────────────
 
 
 @pytest.mark.parametrize("arguments, stdin", [
-    (["memory"], "{}"), (["prompt", "codex"], "not json"),
+    (["memory"], "{}"), (["save-line", "codex"], "not json"),
 ])
-def test_a_failing_hook_never_blocks_the_prompt(vault, monkeypatch, arguments, stdin):
-    """Exit code 2 would make the tool reject the prompt."""
+def test_a_failing_hook_never_blocks_the_session(vault, monkeypatch, arguments, stdin):
+    """Exit code 2 is the one the tools act on."""
     monkeypatch.setattr(sys, "argv", ["memclaw-hook", *arguments])
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     with pytest.raises(SystemExit) as exit_info:
@@ -460,9 +224,9 @@ def test_a_failing_hook_never_blocks_the_prompt(vault, monkeypatch, arguments, s
     assert exit_info.value.code == 1
 
 
-def test_the_prompt_hook_doesnt_load_the_slow_modules(vault):
-    """It runs, and the user waits, with every prompt."""
-    code = ("import sys; sys.argv = ['memclaw-hook', 'prompt', 'codex']; import memclaw.coding_tools as c;"
+def test_a_hook_doesnt_load_the_slow_modules(vault):
+    """The user waits for it."""
+    code = ("import sys; sys.argv = ['memclaw-hook', 'save-line', 'codex']; import memclaw.coding_tools as c;"
             "c.main(); sys.exit(any(m in sys.modules for m in ('numpy', 'openai', 'claude_agent_sdk')))")
     assert subprocess.run([sys.executable, "-c", code], input="{}", text=True).returncode == 0
 
@@ -476,7 +240,7 @@ def test_the_plugin_runs_hooks_that_exist(tool, name):
     commands = re.findall(r"memclaw-hook ([\w-]+) ([\w-]+)", (plugin / manifest["hooks"]).read_text())
     assert commands and all(t == tool for _, t in commands)
     events = {event for event, _ in commands}
-    assert events == {"memory", "recent-notes", "prompt", "saved", "turn-end"} == set(coding_tools._EVENTS)
+    assert events == {"memory", "recent-notes", "save-line"} == set(coding_tools._EVENTS)
 
 
 def test_notes_saved_by_memclaw_are_shown_entry_by_entry(vault, hook):

@@ -81,7 +81,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes
-├── .coding-tools/             # Where each session's turn began, for the plugin, and the last consolidation log
+├── .coding-tools/             # The plugin's last consolidation log
 └── memory/
     ├── 2025-03-01.md          # Daily log for March 1
     ├── 2025-03-02.md          # Daily log for March 2

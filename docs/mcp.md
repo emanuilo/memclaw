@@ -5,7 +5,7 @@ The Memclaw plugin gives Claude Code and Codex your memory automatically. In eve
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
 - **It can look things up and save.** The agent searches your notes, opens them, and can add to them: preferences, decisions, people, what a project is, and details of the project you're working on.
 - **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one, or with the folder if it isn't in a repository. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
-- **It doesn't forget to save.** After a turn of real work without a save, a short nudge tells the agent to save a project note when it thinks the task is done.
+- **It's asked to save.** One line at the start of the session tells the agent to save to Memclaw when it thinks a piece of work is done.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.
@@ -52,7 +52,7 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
-**The nudge after a turn.** A turn that did real work and saved no project note goes on for one more step: the agent decides whether the task is done, and saves a note if it is. You see the nudge in the session, and it costs at least one more request to the model. If it isn't done yet, the next turn that does any work gets one more nudge; if you only answer "thanks, that's all", ask for a note yourself. Nothing else asks the agent to save: anything else you mention, such as a preference, is saved if the agent thinks of it, or if you ask. Real work is three tool calls or more, or a job given to a subagent; looking up your notes doesn't count. The nudge comes at most once a turn, and never in `claude -p` or `codex exec`, where a script reads the last message.
+**The reminder to save.** One line: "When you think a feature, fix or other real piece of work is done, save it to Memclaw with memory_save." The agent gets it when a session starts or is resumed, and after `/clear` and compaction. Whether to save is its decision.
 
 **Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds the tag itself, from the folder the session was started in:
 

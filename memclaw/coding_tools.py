@@ -1,16 +1,13 @@
 """`memclaw-hook`: automatic memory in Claude Code and Codex.
 
 The plugin in plugin/ makes both tools run `memclaw-hook <event> <tool>` at
-fixed moments, and connects them to `memclaw mcp` for search, reading and
-saving. A hook answers on stdout with text for the agent's context:
+the start of a session, and connects them to `memclaw mcp` for search, reading
+and saving. A hook answers on stdout with text for the agent's context:
 
-- memory, recent-notes: when a session starts, MEMORY.md, and the notes that
-  aren't in it yet. Two hooks, because Claude Code takes 10,000 characters
-  from each.
-- turn-end: when a turn did real work and saved nothing, a short nudge.
-  The agent goes on once, and decides whether the task is done.
-- prompt, saved: they add no text. They tell turn-end where the turn began,
-  and that it saved.
+- memory, recent-notes: MEMORY.md, and the notes that aren't in it yet. Two
+  hooks, because Claude Code takes 10,000 characters from each.
+- save-line: the one line that asks the agent to save. Also when a session is
+  resumed, which has the rest in its context already.
 
 The session start also consolidates finished days in the background, with
 `memclaw consolidate`: MEMORY.md must keep up when no bot runs.
@@ -24,7 +21,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -35,14 +31,7 @@ from typing import NamedTuple
 
 from loguru import logger
 
-from ..config import (
-    MemclawConfig,
-    claude_code_folder,
-    claude_code_runs_in_a_script,
-    own_environment,
-    reload_env_file,
-)
-from .transcript import CALLS_OF_WORK, calls_of_work, codex_runs_in_a_script
+from .config import MemclawConfig, claude_code_folder, own_environment, reload_env_file
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
 # preview. Consolidation aims for about 6,000 characters of MEMORY.md.
@@ -54,8 +43,6 @@ _MAX_ENTRY_CHARS = 2_000
 # Between two background consolidations: a failing one isn't retried with
 # every new session.
 _CONSOLIDATION_PAUSE_S = 3600
-
-_SESSION_FILES_KEPT_S = 7 * 24 * 3600
 
 # The tool's own login, for `memclaw consolidate --using`.
 _CONSOLIDATES_WITH = {"claude-code": "claude", "codex": "codex"}
@@ -71,25 +58,18 @@ memory_search finds everything else.
 
 # The one text that asks for a save. What to save, and what never, is in the
 # description of memory_save.
-_NUDGE = (
-    "Memclaw: if you think the task is done, save a short project note with memory_save. "
-    "Not done yet, or only a quick question? Then just end your turn."
-)
+_SAVE_LINE = "When you think a feature, fix or other real piece of work is done, save it to Memclaw with memory_save."
 
 
 class _Session(NamedTuple):
     """The coding session a hook runs for."""
     tool: str
-    id: str
     folder: Path
-    transcript: Path | None
-    delegating: bool  # a subagent still works in the background
-    saved_about: str | None  # what memory_save was just told
 
 
 def main() -> None:
-    """Run the hook the arguments name. Exits with 0 or 1, never 2: that code
-    would make the tool reject the user's prompt."""
+    """Run the hook the arguments name. Exits with 0 or 1, never 2: the
+    tools may act on that code."""
     if sys.argv[1:] == ["mcp"]:
         os.execv(_memclaw(), ["memclaw", "mcp"])
     try:
@@ -106,7 +86,7 @@ def main() -> None:
         logger.exception("The Memclaw hook {a} failed: {exc}", a=sys.argv[1:], exc=exc)
         sys.exit(1)
     if text:
-        json.dump(_answer(event, tool, text), sys.stdout)
+        json.dump({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}, sys.stdout)
 
 
 def _memclaw() -> str:
@@ -116,36 +96,15 @@ def _memclaw() -> str:
 
 
 def _session(tool: str, hook_input: str) -> _Session:
-    """The session in the tool's JSON input; its id is safe as a file name."""
     fields = json.loads(hook_input or "{}")
-    session_id = re.sub(r"[^\w-]", "", str(fields.get("session_id", "")))[:80]
     # The folder `memclaw mcp` was started in, so both name the same project.
     folder = (claude_code_folder() if tool == "claude-code" else None) or fields.get("cwd")
-    transcript = fields.get("transcript_path")
-    tasks = fields.get("background_tasks") or []
-    return _Session(
-        tool, session_id, Path(folder or "."), Path(transcript) if transcript else None,
-        any(task.get("type") == "subagent" for task in tasks),
-        (fields.get("tool_input") or {}).get("about"),
-    )
-
-
-def _answer(event: str, tool: str, text: str) -> dict:
-    if event == "turn-end" and tool == "codex":
-        return {"decision": "block", "reason": text}  # Codex's way to go on
-    if event == "turn-end":
-        return {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": text}}
-    name = "UserPromptSubmit" if event == "prompt" else "SessionStart"
-    return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
-
-
-# ── Session start ────────────────────────────────────────────────────
+    return _Session(tool, Path(folder or "."))
 
 
 def _memory(config: MemclawConfig, session: _Session) -> str:
     text = _overview(config)
     try:
-        _forget_old_sessions(config)
         _start_consolidation(config, session.tool)
     except Exception as exc:  # the session still gets the memory
         logger.exception("Memclaw's work at session start failed: {exc}", exc=exc)
@@ -164,7 +123,7 @@ def _overview(config: MemclawConfig) -> str:
 def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     """The newest entries not in MEMORY.md yet: those about the user or the
     session's project."""
-    from ..memory import entry_project, project_name, split_entries
+    from .memory import entry_project, project_name, split_entries
 
     # Without regard to case: the user may edit a tag, and macOS ignores it in paths.
     project = (project_name(session.folder) or "").casefold()
@@ -209,7 +168,7 @@ def _fitting(entries: list[tuple[str, bool]], space: int) -> list[str]:
 
 def _waiting_notes(config: MemclawConfig) -> list[Path]:
     """The daily notes consolidation hasn't put in MEMORY.md, oldest first."""
-    from ..memory import MemoryStore, consolidated_through
+    from .memory import MemoryStore, consolidated_through
 
     return MemoryStore(config).list_unconsolidated_files(consolidated_through(config))
 
@@ -232,93 +191,6 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
         )
 
 
-# ── The nudge to save ─────────────────────────────────────────────────
-
-
-def _prompt(config: MemclawConfig, session: _Session) -> str:
-    # Work the user interrupted still counts: that turn had no end.
-    turn = _turn(config, session)
-    if turn.start is None or turn.nudged:
-        _start_turn(config, session, unsaved=turn.unsaved)
-    return ""
-
-
-def _saved(config: MemclawConfig, session: _Session) -> str:
-    if session.saved_about != "user":  # a preference is no note on the work
-        _turn_file(config, session).unlink(missing_ok=True)
-    return ""
-
-
-class _Turn(NamedTuple):
-    """What is remembered of the turn that runs."""
-    start: int | None = None  # the transcript's size then; None after a save
-    nudged: bool = False  # it's the step a nudge added
-    unsaved: bool = False  # an earlier turn's work was nudged about, and not saved
-
-
-def _turn_end(config: MemclawConfig, session: _Session) -> str:
-    """The nudge after a turn of work without a save. It can't loop: the step
-    it adds is never followed by another nudge."""
-    transcript = session.transcript
-    if session.delegating or not (transcript and transcript.exists()):
-        return ""  # with a subagent at work, the turn goes on when it's done
-    turn = _turn(config, session)
-    calls = 0 if turn.start is None or turn.nudged else calls_of_work(transcript, turn.start)
-    worked = calls >= CALLS_OF_WORK
-    # "Looks good, commit it" finishes the work of the turn before in one call.
-    nudge = (
-        (worked or (turn.unsaved and calls > 0))
-        and not _runs_in_a_script(session, transcript)
-        and _has_a_project(session)
-    )
-    # The next turn may start without a prompt, when a background task ends.
-    unsaved = worked if nudge else turn.unsaved
-    _start_turn(config, session, nudged=nudge, unsaved=unsaved)
-    return _NUDGE if nudge else ""
-
-
-def _has_a_project(session: _Session) -> bool:
-    """Without one, every later session would get the note. A folder that is
-    gone was a worktree, removed when its work was done: the server still
-    knows its project."""
-    from ..memory import project_name
-
-    return not session.folder.exists() or project_name(session.folder) is not None
-
-
-def _turn(config: MemclawConfig, session: _Session) -> _Turn:
-    try:
-        return _Turn(**json.loads(_turn_file(config, session).read_text()))
-    except (FileNotFoundError, ValueError, TypeError):  # or damaged: begin again
-        return _Turn()
-
-
-def _start_turn(
-    config: MemclawConfig, session: _Session, *, nudged: bool = False, unsaved: bool = False,
-) -> None:
-    transcript = session.transcript
-    size = transcript.stat().st_size if transcript and transcript.exists() else 0
-    _turn_file(config, session).write_text(json.dumps(_Turn(size, nudged, unsaved)._asdict()))
-
-
-def _turn_file(config: MemclawConfig, session: _Session) -> Path:
-    return _state_dir(config) / f"turn-{session.id}"
-
-
-def _runs_in_a_script(session: _Session, transcript: Path) -> bool:
-    """Whether a program started this turn (`claude -p`, `codex exec`): it
-    reads the agent's last message, which must stay the answer."""
-    if session.tool == "claude-code":
-        return claude_code_runs_in_a_script()
-    return codex_runs_in_a_script(transcript)
-
-
-def _forget_old_sessions(config: MemclawConfig) -> None:
-    for file in _state_dir(config).glob("turn-*"):
-        if time.time() - file.stat().st_mtime > _SESSION_FILES_KEPT_S:
-            file.unlink(missing_ok=True)
-
-
 def _state_dir(config: MemclawConfig) -> Path:
     folder = config.memory_dir / ".coding-tools"
     folder.mkdir(exist_ok=True)
@@ -328,9 +200,7 @@ def _state_dir(config: MemclawConfig) -> Path:
 _EVENTS: dict[str, Callable[[MemclawConfig, _Session], str]] = {
     "memory": _memory,
     "recent-notes": _recent_notes,
-    "prompt": _prompt,
-    "saved": _saved,
-    "turn-end": _turn_end,
+    "save-line": lambda config, session: _SAVE_LINE,
 }
 
 

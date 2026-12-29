@@ -17,37 +17,13 @@
             "additionalContextLimit": 8000
           }
         ]
-      }
-    ],
-    "UserPromptSubmit": [
+      },
       {
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook prompt codex",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "mcp__.*memory_save",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook saved codex",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook turn-end codex",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook save-line codex",
             "timeout": 10
           }
         ]
