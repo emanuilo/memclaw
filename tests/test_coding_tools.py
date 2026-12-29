@@ -240,9 +240,10 @@ def turn(vault, tmp_path, monkeypatch):
             use = {"type": "tool_use", "id": str(next(ids)), "name": "Bash", **call}
             _write({"type": "assistant", "message": {"content": [use]}})
 
-    def _codex_work(calls: int, kind: str = "function_call") -> None:
+    def _codex_work(calls: int, kind: str = "function_call", **call) -> None:
         for _ in range(calls):
-            _write({"type": "response_item", "payload": {"type": kind, "call_id": str(next(ids)), "name": "exec"}})
+            use = {"type": kind, "call_id": str(next(ids)), "name": "exec", **call}
+            _write({"type": "response_item", "payload": use})
     return SimpleNamespace(run=_run, work=_work, codex_work=_codex_work, write=_write)
 
 
@@ -303,6 +304,8 @@ def test_a_short_turn_gets_no_reminder(turn):
     {"name": "Edit"}, {"input": {"command": "./check && git -C shop commit -m 'Fix the coupon'"}},
     {"input": {"command": "git add -A\ngit commit -m 'Fix the coupon'"}},
     {"arguments": json.dumps({"cmd": "./check\ngit commit -a"})},
+    {"input": {"command": "cd shop\nsed -i '' 's/a/b/' cart.py"}},
+    {"input": {"command": "cat > cart.py <<'EOF'\ntotal = 0\nEOF"}},
     {"name": "exec", "input": "*** Begin Patch\n*** Update File: cart.py"},
 ])
 def test_a_change_is_work_in_fewer_calls(turn, call):
@@ -317,10 +320,19 @@ def test_a_change_is_work_in_fewer_calls(turn, call):
 
 def test_looking_up_notes_is_no_work(turn):
     turn.run("prompt")
-    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search"):
+    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search", "TaskCreate"):
         turn.work(3, name=name)
     turn.work(4)
     assert turn.run("turn-end") == {}
+
+
+def test_every_tool_in_a_codex_script_counts(turn):
+    look_up, run = "await tools.mcp__memclaw__memory_search({});", "await tools.exec_command({});"
+    turn.run("prompt", "codex")
+    turn.codex_work(3, "custom_tool_call", input=look_up * 3 + run)
+    assert turn.run("turn-end", "codex") == {}
+    turn.codex_work(3, "custom_tool_call", input=look_up + run * 2)
+    assert turn.run("turn-end", "codex")
 
 
 def test_a_subagents_work_counts_once_it_is_done(turn):
