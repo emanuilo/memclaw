@@ -250,7 +250,7 @@ def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
     turn.run("prompt")
     turn.work(5)
     answer = turn.run("turn-end")["hookSpecificOutput"]
-    assert answer["hookEventName"] == "Stop" and "save it now with memory_save" in answer["additionalContext"]
+    assert answer["hookEventName"] == "Stop" and "Save it now with memory_save" in answer["additionalContext"]
 
     turn.work(9)  # the step the reminder added
     assert turn.run("turn-end") == {}
@@ -287,7 +287,7 @@ def test_codex_goes_on_after_a_turn_of_work(turn):
     turn.codex_work(3)
     turn.codex_work(2, "custom_tool_call")
     answer = turn.run("turn-end", "codex")
-    assert answer["decision"] == "block" and "memory_save" in answer["reason"]
+    assert answer["decision"] == "block" and "Never save passwords" in answer["reason"]
 
 
 def test_a_short_turn_gets_no_reminder(turn):

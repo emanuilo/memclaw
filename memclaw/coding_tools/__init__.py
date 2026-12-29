@@ -87,9 +87,11 @@ save it with memory_save. Otherwise ignore this, and don't mention it.
 # The user has the agent's answer already, and sees this text.
 _TURN_REMINDER = f"""\
 Memclaw: this turn did real work and saved nothing to the user's long-term \
-memory. If you learned {WORTH_SAVING}, save it now with memory_save: briefly, \
-each entry clear on its own. {NEVER_SAVE} Then end with one short line, without \
-repeating your answer.
+memory. Save it now with memory_save: a short note about the project with what \
+was done and why, where it stands and what you learned about the repository; \
+and, on its own, any preference, decision or person the user mentioned. Leave \
+out only what no later session needs. {NEVER_SAVE} Then end with one short \
+line, without repeating your answer.
 """
 
 
