@@ -84,6 +84,7 @@ class _Session(NamedTuple):
     folder: Path
     transcript: Path | None
     delegating: bool  # a subagent still works in the background
+    saved_about: str | None  # what memory_save was just told
 
 
 def main() -> None:
@@ -125,6 +126,7 @@ def _session(tool: str, hook_input: str) -> _Session:
     return _Session(
         tool, session_id, Path(folder or "."), Path(transcript) if transcript else None,
         any(task.get("type") == "subagent" for task in tasks),
+        (fields.get("tool_input") or {}).get("about"),
     )
 
 
@@ -241,7 +243,8 @@ def _prompt(config: MemclawConfig, session: _Session) -> str:
 
 
 def _saved(config: MemclawConfig, session: _Session) -> str:
-    _turn_file(config, session).unlink(missing_ok=True)
+    if session.saved_about != "user":  # a preference is no note on the work
+        _turn_file(config, session).unlink(missing_ok=True)
     return ""
 
 

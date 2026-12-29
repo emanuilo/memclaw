@@ -368,6 +368,16 @@ def test_a_turn_that_saved_gets_no_nudge(turn):
     assert turn.run("turn-end") == {}
 
 
+def test_a_saved_preference_doesnt_replace_the_project_note(turn):
+    turn.run("prompt")
+    turn.work(5)
+    turn.run("saved", tool_input={"about": "user", "content": "Prefers tabs"})
+    assert turn.run("turn-end")
+    turn.run("saved", tool_input={"about": "project", "content": "Fixed the cart"})
+    turn.work(5)
+    assert turn.run("turn-end") == {}
+
+
 def test_only_the_turns_own_work_counts(turn):
     turn.work(9)
     turn.run("prompt")
