@@ -58,7 +58,10 @@ memory_search finds everything else.
 
 # The one text that asks for a save. What to save, and what never, is in the
 # description of memory_save.
-_SAVE_LINE = "When you think a feature, fix or other real piece of work is done, save it to Memclaw with memory_save."
+_SAVE_LINE = (
+    "When you finish a feature, fix or other piece of work, or learn a lasting preference, "
+    "decision or fact about the user, save each to Memclaw with memory_save."
+)
 
 
 class _Session(NamedTuple):

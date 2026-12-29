@@ -1,6 +1,6 @@
 {
   "name": "memclaw",
-  "description": "Memclaw's memory of you in every session: loads it at the start, asks the agent to save when a task is done, and keeps it tidy",
+  "description": "Memclaw's memory of you in every session: loads it at the start, asks the agent to save finished work and lasting facts about you, and keeps it tidy",
   "author": {
     "name": "Emanuilo Jovanovic"
   },
