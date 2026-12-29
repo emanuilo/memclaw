@@ -316,9 +316,10 @@ def test_a_short_turn_gets_no_nudge(turn):
     assert turn.run("turn-end") == {}
 
 
-def test_looking_up_notes_is_no_work(turn):
+def test_looking_up_and_saving_notes_is_no_work(turn):
     turn.run("prompt")
-    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search", "TaskCreate"):
+    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search",
+                 "mcp__plugin_memclaw_memclaw__memory_save", "TaskCreate"):
         turn.work(3, name=name)
     turn.work(2)
     assert turn.run("turn-end") == {}

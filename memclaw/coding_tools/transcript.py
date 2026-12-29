@@ -23,9 +23,9 @@ _CODEX_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 
 # A subagent's work is in a transcript of its own.
 _DELEGATIONS = {"Agent", "Task", "spawn_agent"}
-# Tools that do no work: they read the user's notes, or keep track of it.
+# Tools that do no work: they are for the user's notes, or keep track of it.
 _NO_WORK = re.compile(
-    r"ToolSearch|TodoWrite|update_plan|Task(?:Create|Update|List|Get)|EnterPlanMode|\w*memory_(?:search|read)")
+    r"ToolSearch|TodoWrite|update_plan|Task(?:Create|Update|List|Get)|EnterPlanMode|\w*memory_(?:search|read|save)")
 
 
 def calls_of_work(transcript: Path, start: int) -> int:
