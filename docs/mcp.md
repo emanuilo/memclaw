@@ -5,7 +5,7 @@ The Memclaw plugin gives Claude Code and Codex your memory automatically. In eve
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
 - **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter later: preferences, decisions, people, what a project is, and details of the project you're working on.
 - **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
-- **It doesn't forget to save.** After a turn of real work without a save, the agent is asked once to save what it learned. In short turns, it gets a reminder with every second prompt without a save.
+- **It doesn't forget to save.** After a turn of real work without a save, a short nudge tells the agent to save a project note when it thinks the task is done.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.
@@ -52,7 +52,7 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
-**The reminder after a turn.** A turn that did real work and saved nothing goes on for one more step: the agent saves what matters, or nothing, and ends with a short line. You see the reminder in the session, and it costs one more request to the model. Real work is three tool calls or more, or a job given to a subagent; looking up your notes doesn't count. The reminder comes at most once a turn, and never in `claude -p` or `codex exec`, where a script reads the last message.
+**The nudge after a turn.** A turn that did real work and saved nothing goes on for one more step: the agent decides whether the task is done, and saves a note if it is. You see the nudge in the session, and it costs at least one more request to the model. Nothing else asks the agent to save: what you mention in a short turn is saved if the agent thinks of it, or if you ask. Real work is three tool calls or more, or a job given to a subagent; looking up your notes doesn't count. The nudge comes at most once a turn, and never in `claude -p` or `codex exec`, where a script reads the last message.
 
 **Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds a tag such as `project:memclaw` itself. The name comes from the repository's `origin` address or, without one, from its main folder, so two different repositories with the same name count as one project. Outside a git repository, and in notes saved before this existed, there is no tag: those notes show in every session. In `MEMORY.md`, each project gets one short line that points to its notes.
 

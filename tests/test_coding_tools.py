@@ -1,5 +1,5 @@
 """Tests for `memclaw-hook` and the plugin that runs it: what a coding tool
-gets when a session starts, when it's reminded to save, and when finished
+gets when a session starts, when it's nudged to save, and when finished
 days are consolidated."""
 from __future__ import annotations
 
@@ -99,7 +99,6 @@ def test_recent_notes_are_those_not_in_the_overview_yet(vault, hook):
     assert "already merged" not in text
     assert text.index("first") < text.index("second") < text.index("third")
     assert f"[memory/{TODAY}.md]\n## 09:00 - Note\n\nthird" in text
-    assert "call memory_save, without being asked" in text
 
 
 def test_too_many_recent_notes_keep_the_newest(vault, hook):
@@ -142,7 +141,7 @@ def test_a_damaged_older_note_doesnt_hide_the_others(vault, hook):
     vault.daily_file(YESTERDAY).write_bytes(b"## 09:00 - Note\n\nCaf\xe9 opens\n\n---\n")
     _note(vault, TODAY, "Prefers tea")
     text = hook("recent-notes")
-    assert "Prefers tea" in text and "opens" in text and "memory_save" in text
+    assert "Prefers tea" in text and "opens" in text
 
 
 def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monkeypatch):
@@ -154,10 +153,8 @@ def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monk
     assert "Atlas needs make" in hook("recent-notes", cwd="/")
 
 
-def test_a_new_vault_gets_only_the_rules(hook):
-    rules = hook("recent-notes")
-    assert "recent Memclaw notes" not in rules
-    assert "details of the current project" in rules and "Never save passwords" in rules
+def test_a_new_vault_has_no_recent_notes(hook):
+    assert hook("recent-notes") == ""
 
 
 # ── Background consolidation ────────────────────────────────────────
@@ -185,34 +182,12 @@ def test_nothing_is_consolidated_before_the_day_is_over(vault, hook, started):
     assert started == []
 
 
-# ── The reminder ────────────────────────────────────────────────────
-
-
-def test_the_reminder_comes_with_every_second_prompt_without_a_save(hook):
-    answers = [hook("prompt") for _ in range(4)]
-    assert [n for n, text in enumerate(answers, 1) if text] == [2, 4]
-    assert "memory_save" in answers[1] and "you found out" in answers[1]
-
-
-def test_a_save_starts_the_count_again(hook):
-    hook("prompt")
-    hook("saved")
-    assert hook("prompt") == ""
-    assert hook("prompt")
-
-
-def test_sessions_are_counted_apart(hook):
-    hook("prompt", session="one")
-    assert hook("prompt", session="two") == ""
-    assert hook("prompt", session="one")
+# ── The nudge after a turn ──────────────────────────────────────────
 
 
 def test_a_session_id_cant_leave_the_folder(vault, hook):
     hook("prompt", session="../../evil")
-    assert {p.name for p in (vault.memory_dir / ".coding-tools").iterdir()} == {"prompts-evil", "turn-evil"}
-
-
-# ── The reminder after a turn ───────────────────────────────────────
+    assert {p.name for p in (vault.memory_dir / ".coding-tools").iterdir()} == {"turn-evil"}
 
 
 @pytest.fixture
@@ -247,13 +222,13 @@ def turn(vault, tmp_path, monkeypatch):
     return SimpleNamespace(run=_run, work=_work, codex_work=_codex_work, write=_write)
 
 
-def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
+def test_a_turn_of_work_without_a_save_is_followed_by_one_nudge(turn):
     turn.run("prompt")
     turn.work(3)
     answer = turn.run("turn-end")["hookSpecificOutput"]
-    assert answer["hookEventName"] == "Stop" and "Save it now with memory_save" in answer["additionalContext"]
+    assert answer["hookEventName"] == "Stop" and "memory_save" in answer["additionalContext"]
 
-    turn.work(9)  # the step the reminder added
+    turn.work(9)  # the step the nudge added
     assert turn.run("turn-end") == {}
     assert turn.run("turn-end") == {}
 
@@ -274,7 +249,7 @@ def test_interrupted_work_still_counts(turn):
     assert turn.run("turn-end")
 
 
-def test_an_interrupted_reminder_doesnt_silence_the_next_turn(turn):
+def test_an_interrupted_nudge_doesnt_silence_the_next_turn(turn):
     turn.run("prompt")
     turn.work(5)
     assert turn.run("turn-end")
@@ -288,10 +263,10 @@ def test_codex_goes_on_after_a_turn_of_work(turn):
     turn.codex_work(3)
     turn.codex_work(2, "custom_tool_call")
     answer = turn.run("turn-end", "codex")
-    assert answer["decision"] == "block" and "Never save passwords" in answer["reason"]
+    assert answer["decision"] == "block" and "memory_save" in answer["reason"]
 
 
-def test_a_short_turn_gets_no_reminder(turn):
+def test_a_short_turn_gets_no_nudge(turn):
     turn.run("prompt")
     turn.work(2)
     repeated = {"type": "tool_use", "id": "from an earlier turn", "name": "Edit"}
@@ -335,16 +310,16 @@ def test_a_subagents_work_counts_once_it_is_done(turn):
 
 
 @pytest.mark.parametrize("damaged", ["", "120454", '{"other": 1}'])
-def test_a_damaged_turn_file_doesnt_stop_the_reminders(turn, vault, damaged):
+def test_a_damaged_turn_file_doesnt_stop_the_nudges(turn, vault, damaged):
     turn.run("prompt")
     (vault.memory_dir / ".coding-tools" / "turn-s1").write_text(damaged)
     assert turn.run("turn-end") == {}
-    assert turn.run("prompt")
+    turn.run("prompt")
     turn.work(5)
     assert turn.run("turn-end")
 
 
-def test_a_turn_that_saved_gets_no_reminder(turn):
+def test_a_turn_that_saved_gets_no_nudge(turn):
     turn.run("prompt")
     turn.work(5)
     turn.run("saved")
@@ -361,11 +336,11 @@ def test_only_the_turns_own_work_counts(turn):
     assert turn.run("turn-end")
 
 
-def test_the_next_prompt_doesnt_repeat_the_turns_reminder(turn):
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end")
-    assert turn.run("prompt") == {}
+def test_prompts_and_saves_add_no_text(turn):
+    for _ in range(4):
+        assert turn.run("prompt") == {}
+        turn.work(5)
+    assert turn.run("saved") == {}
 
 
 def test_a_script_gets_the_agents_answer_last(turn, monkeypatch):
@@ -375,15 +350,15 @@ def test_a_script_gets_the_agents_answer_last(turn, monkeypatch):
     assert turn.run("turn-end") == {}
 
 
-@pytest.mark.parametrize("started_by, reminds", [(["exec", "user"], True), (["user", "exec"], False)])
-def test_codex_can_go_on_with_a_scripts_session(turn, started_by, reminds):
+@pytest.mark.parametrize("started_by, nudges", [(["exec", "user"], True), (["user", "exec"], False)])
+def test_codex_can_go_on_with_a_scripts_session(turn, started_by, nudges):
     """`codex exec resume`, or the other way around: the last turn decides."""
     for trigger in started_by:
         turn.write({"type": "event_msg", "payload": {
             "type": "task_started", "turn_attribution": {"turn_trigger": trigger}}})
     turn.run("prompt", "codex")
     turn.codex_work(5)
-    assert bool(turn.run("turn-end", "codex")) is reminds
+    assert bool(turn.run("turn-end", "codex")) is nudges
 
 
 def test_an_older_codex_only_says_what_started_the_session(turn):

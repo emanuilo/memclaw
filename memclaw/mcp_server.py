@@ -27,7 +27,6 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from . import __version__
 from .config import MemclawConfig
-from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
 from .memory import CLIENT_TAG, MemoryVault, SearchResult, project_name, with_project
 
 _DEFAULT_RESULTS = 10
@@ -85,8 +84,13 @@ _SAVE = Tool(
     description=(
         "Add an entry to the user's notes for today. This is their personal, long-term "
         "memory, shared by all their tools. Save when the user asks you to, or when you learn "
-        f"{WORTH_SAVING}. {SAVED_ABOUT} {NEVER_SAVE} Write an "
-        "entry that makes sense on its own: name the project, people and dates."
+        "something that will matter later: a preference, a decision, a person, what a project "
+        "is and where it stands, or details of the current project, such as how its repository "
+        'works and the progress of a task. Set about to "project" for details of the project you '
+        "are working in: other projects' sessions find them only by searching. Set it to "
+        '"user" for what matters beyond this project, such as the user\'s preferences, decisions '
+        "and people: every session gets it. Never save passwords or other secrets unless the "
+        "user asks. Write an entry that makes sense on its own: name the project, people and dates."
     ),
     inputSchema={
         "type": "object",

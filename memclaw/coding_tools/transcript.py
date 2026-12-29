@@ -3,7 +3,7 @@ real work, and whether a script started it.
 
 The one place that knows how Claude Code and Codex write their transcripts.
 Neither format is documented: what isn't recognised counts as nothing, so a
-change in it stops the reminder after a turn and breaks nothing else.
+change in it stops the nudge after a turn and breaks nothing else.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-# From this many tool calls on, a turn did work worth a reminder: fewer is
+# From this many tool calls on, a turn did work worth a nudge: fewer is
 # mostly a question answered. No more, because an agent often reads, edits,
 # tests and commits in three commands.
 _CALLS_OF_WORK = 3
