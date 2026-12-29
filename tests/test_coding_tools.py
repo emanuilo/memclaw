@@ -301,6 +301,8 @@ def test_a_short_turn_gets_no_reminder(turn):
 
 @pytest.mark.parametrize("call", [
     {"name": "Edit"}, {"input": {"command": "./check && git -C shop commit -m 'Fix the coupon'"}},
+    {"input": {"command": "git add -A\ngit commit -m 'Fix the coupon'"}},
+    {"arguments": json.dumps({"cmd": "./check\ngit commit -a"})},
     {"name": "exec", "input": "*** Begin Patch\n*** Update File: cart.py"},
 ])
 def test_a_change_is_work_in_fewer_calls(turn, call):
@@ -310,6 +312,32 @@ def test_a_change_is_work_in_fewer_calls(turn, call):
     turn.run("prompt")
     turn.work(2)
     turn.work(1, **call)
+    assert turn.run("turn-end")
+
+
+def test_looking_up_notes_is_no_work(turn):
+    turn.run("prompt")
+    for name in ("ToolSearch", "mcp__plugin_memclaw_memclaw__memory_read", "mcp__memclaw__memory_search"):
+        turn.work(3, name=name)
+    turn.work(4)
+    assert turn.run("turn-end") == {}
+
+
+def test_a_subagents_work_counts_once_it_is_done(turn):
+    turn.run("prompt")
+    turn.work(1, name="Agent")
+    assert turn.run("turn-end", background_tasks=[{"type": "subagent", "status": "running"}]) == {}
+    turn.run("prompt")  # Claude Code's own, when the subagent is done
+    assert turn.run("turn-end", background_tasks=[{"type": "shell", "status": "running"}])
+
+
+@pytest.mark.parametrize("damaged", ["", "120454", '{"other": 1}'])
+def test_a_damaged_turn_file_doesnt_stop_the_reminders(turn, vault, damaged):
+    turn.run("prompt")
+    (vault.memory_dir / ".coding-tools" / "turn-s1").write_text(damaged)
+    assert turn.run("turn-end") == {}
+    assert turn.run("prompt")
+    turn.work(5)
     assert turn.run("turn-end")
 
 
@@ -353,6 +381,14 @@ def test_codex_can_go_on_with_a_scripts_session(turn, started_by, reminds):
     turn.run("prompt", "codex")
     turn.codex_work(5)
     assert bool(turn.run("turn-end", "codex")) is reminds
+
+
+def test_an_older_codex_only_says_what_started_the_session(turn):
+    turn.write({"type": "session_meta", "payload": {"source": "exec"}})
+    turn.write({"type": "event_msg", "payload": {"type": "task_started"}})
+    turn.run("prompt", "codex")
+    turn.codex_work(5)
+    assert turn.run("turn-end", "codex") == {}
 
 
 @pytest.mark.parametrize("path", [None, "/missing.jsonl"])

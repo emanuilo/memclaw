@@ -28,21 +28,22 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
 from loguru import logger
 
-from .config import (
+from ..config import (
     MemclawConfig,
     claude_code_folder,
     claude_code_runs_in_a_script,
     own_environment,
     reload_env_file,
 )
-from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
+from ..instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
+from .transcript import codex_runs_in_a_script, did_work
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
 # preview. Consolidation aims for about 6,000 characters of MEMORY.md.
@@ -52,19 +53,6 @@ _MAX_CONTEXT_CHARS = 9_500
 _MAX_ENTRY_CHARS = 2_000
 
 _PROMPTS_BEFORE_REMINDER = 2
-
-# From this many tool calls on, a turn did work worth a reminder: fewer is a
-# question answered, or a look at how something is going. An agent that puts
-# several commands in one call needs fewer to change something.
-_TOOL_CALLS_OF_WORK = 5
-_TOOL_CALLS_OF_A_CHANGE = 3
-
-# How Codex's transcript names its tool calls.
-_CODEX_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
-
-# In a tool call: an edited file, or a commit.
-_CHANGE = re.compile(
-    r'"name": "(?:Edit|Write|NotebookEdit)"|\*\*\* Begin Patch|\bgit (?:-\S+ \S+ )*commit\b')
 
 # Between two background consolidations: a failing one isn't retried with
 # every new session.
@@ -111,6 +99,7 @@ class _Session(NamedTuple):
     id: str
     folder: Path
     transcript: Path | None
+    delegating: bool  # a subagent still works in the background
 
 
 def main() -> None:
@@ -148,7 +137,11 @@ def _session(tool: str, hook_input: str) -> _Session:
     # The folder `memclaw mcp` was started in, so both name the same project.
     folder = (claude_code_folder() if tool == "claude-code" else None) or fields.get("cwd")
     transcript = fields.get("transcript_path")
-    return _Session(tool, session_id, Path(folder or "."), Path(transcript) if transcript else None)
+    tasks = fields.get("background_tasks") or []
+    return _Session(
+        tool, session_id, Path(folder or "."), Path(transcript) if transcript else None,
+        any(task.get("type") == "subagent" for task in tasks),
+    )
 
 
 def _answer(event: str, tool: str, text: str) -> dict:
@@ -185,7 +178,7 @@ def _overview(config: MemclawConfig) -> str:
 def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     """The rules for saving, and the newest entries not in MEMORY.md yet:
     those about the user or the session's project."""
-    from .memory import entry_project, project_name, split_entries
+    from ..memory import entry_project, project_name, split_entries
 
     project = project_name(session.folder)
     entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
@@ -233,7 +226,7 @@ def _with_rules(newest_first: list[str]) -> str:
 
 def _waiting_notes(config: MemclawConfig) -> list[Path]:
     """The daily notes consolidation hasn't put in MEMORY.md, oldest first."""
-    from .memory import MemoryStore, consolidated_through
+    from ..memory import MemoryStore, consolidated_through
 
     return MemoryStore(config).list_unconsolidated_files(consolidated_through(config))
 
@@ -261,7 +254,8 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
 
 def _prompt(config: MemclawConfig, session: _Session) -> str:
     # Work the user interrupted still counts: that turn had no end.
-    if _turn(config, session).start is None or _turn(config, session).reminded:
+    turn = _turn(config, session)
+    if turn.start is None or turn.reminded:
         _start_turn(config, session)
     counter = _prompt_counter(config, session.id)
     with open(counter, "a") as marks:  # one per prompt
@@ -287,8 +281,14 @@ class _Turn(NamedTuple):
 def _turn_end(config: MemclawConfig, session: _Session) -> str:
     """The reminder after a turn of work without a save. It can't loop: the
     step it adds is never followed by another reminder."""
+    transcript = session.transcript
+    if session.delegating or not (transcript and transcript.exists()):
+        return ""  # with a subagent at work, the turn goes on when it's done
     turn = _turn(config, session)
-    remind = not turn.reminded and _did_work(session, turn.start) and not _runs_in_a_script(session)
+    remind = (
+        turn.start is not None and not turn.reminded
+        and did_work(transcript, turn.start) and not _runs_in_a_script(session, transcript)
+    )
     # The next turn may start without a prompt, when a background task ends.
     _start_turn(config, session, reminded=remind)
     if not remind:
@@ -298,8 +298,10 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
 
 
 def _turn(config: MemclawConfig, session: _Session) -> _Turn:
-    file = _turn_file(config, session)
-    return _Turn(**json.loads(file.read_text())) if file.exists() else _Turn()
+    try:
+        return _Turn(**json.loads(_turn_file(config, session).read_text()))
+    except (FileNotFoundError, ValueError, TypeError):  # or damaged: begin again
+        return _Turn()
 
 
 def _start_turn(config: MemclawConfig, session: _Session, *, reminded: bool = False) -> None:
@@ -312,51 +314,12 @@ def _turn_file(config: MemclawConfig, session: _Session) -> Path:
     return _state_dir(config) / f"turn-{session.id}"
 
 
-def _did_work(session: _Session, start: int | None) -> bool:
-    if start is None:
-        return False
-    calls = {
-        call.get("id") or call.get("call_id"): json.dumps(call)
-        for entry in _transcript(session, start) for call in _tool_calls(entry)
-    }
-    changed = any(_CHANGE.search(call) for call in calls.values())
-    return len(calls) >= (_TOOL_CALLS_OF_A_CHANGE if changed else _TOOL_CALLS_OF_WORK)
-
-
-def _tool_calls(entry: dict) -> list[dict]:
-    """The tool calls in one entry of a transcript. Other types of entry
-    repeat calls, so only the agent's own messages count."""
-    if entry.get("type") == "assistant":
-        content = entry["message"]["content"]
-        return [part for part in content if isinstance(part, dict) and part.get("type") == "tool_use"]
-    if entry.get("type") == "response_item" and entry["payload"].get("type") in _CODEX_CALLS:
-        return [entry["payload"]]
-    return []
-
-
-def _transcript(session: _Session, start: int = 0) -> Iterator[dict]:
-    if not (session.transcript and session.transcript.exists()):
-        return
-    with open(session.transcript, "rb") as lines:
-        lines.seek(start)
-        for line in lines:
-            try:
-                yield json.loads(line)
-            except ValueError:  # the tool is still writing it
-                continue
-
-
-def _runs_in_a_script(session: _Session) -> bool:
+def _runs_in_a_script(session: _Session, transcript: Path) -> bool:
     """Whether a program started this turn (`claude -p`, `codex exec`): it
     reads the agent's last message, which must stay the answer."""
     if session.tool == "claude-code":
         return claude_code_runs_in_a_script()
-    started_by = "user"
-    for entry in _transcript(session):
-        payload = entry.get("payload") or {}
-        if payload.get("type") == "task_started":
-            started_by = (payload.get("turn_attribution") or {}).get("turn_trigger", "user")
-    return started_by != "user"
+    return codex_runs_in_a_script(transcript)
 
 
 def _prompt_counter(config: MemclawConfig, session_id: str) -> Path:
