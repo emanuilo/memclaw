@@ -234,6 +234,39 @@ def test_a_turn_of_work_without_a_save_is_followed_by_one_nudge(turn):
     assert turn.run("turn-end") == {}
 
 
+def test_work_left_open_gets_one_more_nudge_when_a_short_turn_finishes_it(turn):
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end")
+    assert turn.run("turn-end") == {}  # the agent: not done yet
+    turn.run("prompt")
+    assert turn.run("turn-end") == {}  # only talk
+    turn.run("prompt")
+    turn.work(1)  # "looks good, commit it"
+    assert turn.run("turn-end")
+    assert turn.run("turn-end") == {}
+    turn.run("prompt")
+    turn.work(1)
+    assert turn.run("turn-end") == {}
+
+
+def test_after_a_nudges_save_a_short_turn_gets_none(turn):
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end")
+    turn.run("saved")
+    assert turn.run("turn-end") == {}
+    turn.run("prompt")
+    turn.work(1)
+    assert turn.run("turn-end") == {}
+
+
+def test_a_session_that_removed_its_own_worktree_is_still_nudged(turn, tmp_path):
+    turn.run("prompt", cwd=str(tmp_path / "removed"))
+    turn.work(5)
+    assert turn.run("turn-end", cwd=str(tmp_path / "removed"))
+
+
 def test_outside_a_project_there_is_no_nudge(turn):
     """Its note would show in every later session."""
     turn.run("prompt", cwd="/")

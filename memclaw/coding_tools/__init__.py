@@ -42,7 +42,7 @@ from ..config import (
     own_environment,
     reload_env_file,
 )
-from .transcript import codex_runs_in_a_script, did_work
+from .transcript import CALLS_OF_WORK, calls_of_work, codex_runs_in_a_script
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
 # preview. Consolidation aims for about 6,000 characters of MEMORY.md.
@@ -236,7 +236,7 @@ def _prompt(config: MemclawConfig, session: _Session) -> str:
     # Work the user interrupted still counts: that turn had no end.
     turn = _turn(config, session)
     if turn.start is None or turn.nudged:
-        _start_turn(config, session)
+        _start_turn(config, session, unsaved=turn.unsaved)
     return ""
 
 
@@ -249,6 +249,7 @@ class _Turn(NamedTuple):
     """What is remembered of the turn that runs."""
     start: int | None = None  # the transcript's size then; None after a save
     nudged: bool = False  # it's the step a nudge added
+    unsaved: bool = False  # an earlier turn's work was nudged about, and not saved
 
 
 def _turn_end(config: MemclawConfig, session: _Session) -> str:
@@ -258,22 +259,26 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
     if session.delegating or not (transcript and transcript.exists()):
         return ""  # with a subagent at work, the turn goes on when it's done
     turn = _turn(config, session)
+    calls = 0 if turn.start is None or turn.nudged else calls_of_work(transcript, turn.start)
+    worked = calls >= CALLS_OF_WORK
+    # "Looks good, commit it" finishes the work of the turn before in one call.
     nudge = (
-        turn.start is not None and not turn.nudged
-        and did_work(transcript, turn.start) and not _runs_in_a_script(session, transcript)
-        and _in_a_project(session)
+        (worked or (turn.unsaved and calls > 0))
+        and not _runs_in_a_script(session, transcript) and _in_a_project(session)
     )
     # The next turn may start without a prompt, when a background task ends.
-    _start_turn(config, session, nudged=nudge)
+    unsaved = worked if nudge else turn.unsaved
+    _start_turn(config, session, nudged=nudge, unsaved=unsaved)
     return _NUDGE if nudge else ""
 
 
 def _in_a_project(session: _Session) -> bool:
     """Outside one, a note on a finished task has no project's tag, and every
-    later session would get it."""
+    later session would get it. A folder that is gone was a worktree, removed
+    when its work was done: the server still knows its project."""
     from ..memory import project_name
 
-    return project_name(session.folder) is not None
+    return not session.folder.exists() or project_name(session.folder) is not None
 
 
 def _turn(config: MemclawConfig, session: _Session) -> _Turn:
@@ -283,10 +288,12 @@ def _turn(config: MemclawConfig, session: _Session) -> _Turn:
         return _Turn()
 
 
-def _start_turn(config: MemclawConfig, session: _Session, *, nudged: bool = False) -> None:
+def _start_turn(
+    config: MemclawConfig, session: _Session, *, nudged: bool = False, unsaved: bool = False,
+) -> None:
     transcript = session.transcript
     size = transcript.stat().st_size if transcript and transcript.exists() else 0
-    _turn_file(config, session).write_text(json.dumps(_Turn(size, nudged)._asdict()))
+    _turn_file(config, session).write_text(json.dumps(_Turn(size, nudged, unsaved)._asdict()))
 
 
 def _turn_file(config: MemclawConfig, session: _Session) -> Path:

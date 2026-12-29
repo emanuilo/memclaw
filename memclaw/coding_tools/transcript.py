@@ -16,7 +16,7 @@ from pathlib import Path
 # From this many tool calls on, a turn did work worth a nudge: fewer is
 # mostly a question answered. No more, because an agent often reads, edits,
 # tests and commits in three commands.
-_CALLS_OF_WORK = 3
+CALLS_OF_WORK = 3
 
 # How Codex names its tool calls.
 _CODEX_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
@@ -28,14 +28,15 @@ _NO_WORK = re.compile(
     r"ToolSearch|TodoWrite|update_plan|Task(?:Create|Update|List|Get)|EnterPlanMode|\w*memory_(?:search|read)")
 
 
-def did_work(transcript: Path, start: int) -> bool:
-    """Whether the agent did real work after the first *start* bytes."""
+def calls_of_work(transcript: Path, start: int) -> int:
+    """How many tool calls did work after the first *start* bytes. A job
+    given to a subagent counts as enough of them."""
     calls = {
         call.get("id") or call.get("call_id"): call
         for entry in _entries(transcript, start) for call in _tool_calls(entry)
     }
     work = [tool for call in calls.values() for tool in _tools(call) if not _NO_WORK.fullmatch(tool)]
-    return len(work) >= _CALLS_OF_WORK or bool(_DELEGATIONS.intersection(work))
+    return max(len(work), CALLS_OF_WORK if _DELEGATIONS.intersection(work) else 0)
 
 
 def _tools(call: dict) -> list[str]:
