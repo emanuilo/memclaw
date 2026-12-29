@@ -4,6 +4,7 @@ days are consolidated."""
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
 import subprocess
@@ -208,7 +209,7 @@ def test_sessions_are_counted_apart(hook):
 
 def test_a_session_id_cant_leave_the_folder(vault, hook):
     hook("prompt", session="../../evil")
-    assert [p.name for p in (vault.memory_dir / ".coding-tools").iterdir()] == ["prompts-evil"]
+    assert {p.name for p in (vault.memory_dir / ".coding-tools").iterdir()} == {"prompts-evil", "turn-evil"}
 
 
 # ── The reminder after a turn ───────────────────────────────────────
@@ -218,6 +219,7 @@ def test_a_session_id_cant_leave_the_folder(vault, hook):
 def turn(vault, tmp_path, monkeypatch):
     """A session with a transcript. Answers with what the tool gets when a turn ends."""
     transcript = tmp_path / "transcript.jsonl"
+    ids = itertools.count()
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
 
     def _run(event: str, tool: str = "claude-code", **fields) -> dict:
@@ -229,11 +231,19 @@ def turn(vault, tmp_path, monkeypatch):
         coding_tools.main()
         return json.loads(ran.getvalue() or "{}")
 
-    def _work(calls: int, kind: str = "tool_use", **call) -> None:
+    def _write(entry: dict) -> None:
         with open(transcript, "a") as lines:
-            for _ in range(calls):
-                lines.write(json.dumps({"message": {"content": [{"type": kind, "name": "Bash", **call}]}}) + "\n")
-    return SimpleNamespace(run=_run, work=_work, transcript=transcript)
+            lines.write(json.dumps(entry) + "\n")
+
+    def _work(calls: int, **call) -> None:
+        for _ in range(calls):
+            use = {"type": "tool_use", "id": str(next(ids)), "name": "Bash", **call}
+            _write({"type": "assistant", "message": {"content": [use]}})
+
+    def _codex_work(calls: int, kind: str = "function_call") -> None:
+        for _ in range(calls):
+            _write({"type": "response_item", "payload": {"type": kind, "call_id": str(next(ids)), "name": "exec"}})
+    return SimpleNamespace(run=_run, work=_work, codex_work=_codex_work, write=_write)
 
 
 def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
@@ -242,16 +252,40 @@ def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
     answer = turn.run("turn-end")["hookSpecificOutput"]
     assert answer["hookEventName"] == "Stop" and "save it now with memory_save" in answer["additionalContext"]
 
-    turn.work(9)
-    assert turn.run("turn-end", stop_hook_active=True) == {}
+    turn.work(9)  # the step the reminder added
+    assert turn.run("turn-end") == {}
     assert turn.run("turn-end") == {}
 
 
+def test_work_another_hook_asked_for_counts_too(turn):
+    turn.run("prompt")
+    turn.work(2)
+    assert turn.run("turn-end") == {}
+    turn.work(5)
+    assert turn.run("turn-end", stop_hook_active=True)
+
+
+def test_interrupted_work_still_counts(turn):
+    turn.run("prompt")
+    turn.work(5)
+    turn.run("prompt")  # no turn-end: the user pressed Esc
+    turn.work(1)
+    assert turn.run("turn-end")
+
+
+def test_an_interrupted_reminder_doesnt_silence_the_next_turn(turn):
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end")
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end")
+
+
 def test_codex_goes_on_after_a_turn_of_work(turn):
-    turn.transcript.write_text(json.dumps({"type": "session_meta", "payload": {"source": "cli"}}) + "\n")
     turn.run("prompt", "codex")
-    turn.work(3, "function_call")
-    turn.work(2, "custom_tool_call")
+    turn.codex_work(3)
+    turn.codex_work(2, "custom_tool_call")
     answer = turn.run("turn-end", "codex")
     assert answer["decision"] == "block" and "memory_save" in answer["reason"]
 
@@ -259,8 +293,9 @@ def test_codex_goes_on_after_a_turn_of_work(turn):
 def test_a_short_turn_gets_no_reminder(turn):
     turn.run("prompt")
     turn.work(4)
-    turn.work(9, "tool_result")
-    turn.transcript.open("a").write(json.dumps({"text": '"type":"tool_use"' * 9}) + "\n")
+    repeated = {"type": "tool_use", "id": "from an earlier turn", "name": "Edit"}
+    turn.write({"type": "api-request-blob", "message": {"content": [repeated] * 9}})
+    turn.write({"type": "user", "message": {"content": [{"type": "tool_result"}] * 9}})
     assert turn.run("turn-end") == {}
 
 
@@ -303,15 +338,21 @@ def test_the_next_prompt_doesnt_repeat_the_turns_reminder(turn):
 
 
 def test_a_script_gets_the_agents_answer_last(turn, monkeypatch):
-    turn.transcript.write_text(json.dumps({"type": "session_meta", "payload": {"source": "exec"}}) + "\n")
-    turn.run("prompt")
-    turn.work(5)
-    assert turn.run("turn-end", "codex") == {}
-
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
     turn.run("prompt")
     turn.work(5)
     assert turn.run("turn-end") == {}
+
+
+@pytest.mark.parametrize("started_by, reminds", [(["exec", "user"], True), (["user", "exec"], False)])
+def test_codex_can_go_on_with_a_scripts_session(turn, started_by, reminds):
+    """`codex exec resume`, or the other way around: the last turn decides."""
+    for trigger in started_by:
+        turn.write({"type": "event_msg", "payload": {
+            "type": "task_started", "turn_attribution": {"turn_trigger": trigger}}})
+    turn.run("prompt", "codex")
+    turn.codex_work(5)
+    assert bool(turn.run("turn-end", "codex")) is reminds
 
 
 @pytest.mark.parametrize("path", [None, "/missing.jsonl"])
