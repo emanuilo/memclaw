@@ -166,13 +166,14 @@ def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     session's project."""
     from ..memory import entry_project, project_name, split_entries
 
-    project = project_name(session.folder)
+    # Without regard to case: the user may edit a tag, and macOS ignores it in paths.
+    project = (project_name(session.folder) or "").casefold()
     entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
     space = _MAX_CONTEXT_CHARS - 300  # 300: the heading below
     for path in reversed(_waiting_notes(config)):
         for entry in reversed(split_entries(path.read_text(errors="replace"))):
             about = entry_project(entry)
-            if about not in (None, project):
+            if about and about.casefold() != project:
                 continue
             text = f"[memory/{path.name}]\n{entry}"
             if len(text) > _MAX_ENTRY_CHARS:
@@ -268,12 +269,21 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
     nudge = (
         (worked or (turn.unsaved and calls > 0))
         and not _runs_in_a_script(session, transcript)
-        and session.folder != Path("/")  # no project: every session would get the note
+        and _has_a_project(session)
     )
     # The next turn may start without a prompt, when a background task ends.
     unsaved = worked if nudge else turn.unsaved
     _start_turn(config, session, nudged=nudge, unsaved=unsaved)
     return _NUDGE if nudge else ""
+
+
+def _has_a_project(session: _Session) -> bool:
+    """Without one, every later session would get the note. A folder that is
+    gone was a worktree, removed when its work was done: the server still
+    knows its project."""
+    from ..memory import project_name
+
+    return not session.folder.exists() or project_name(session.folder) is not None
 
 
 def _turn(config: MemclawConfig, session: _Session) -> _Turn:

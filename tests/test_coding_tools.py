@@ -129,7 +129,7 @@ def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_pa
 def test_a_parent_folder_gets_its_own_notes_but_not_those_below(vault, hook, tmp_path):
     work = tmp_path / "Work"
     subprocess.run(["git", "init", "-q", str(work / "atlas")], check=True)
-    _note(vault, TODAY, "Prefers tea", "Sorted the folders\n\nTags: project:~/Work, via:codex",
+    _note(vault, TODAY, "Prefers tea", "Sorted the folders\n\nTags: project:~/work, via:codex",
           "Atlas needs make\n\nTags: project:~/Work/atlas, via:codex")
 
     parent, below = hook("recent-notes", cwd=str(work)), hook("recent-notes", cwd=str(work / "atlas"))
@@ -283,11 +283,13 @@ def test_a_folder_without_git_or_a_removed_worktree_is_nudged_too(turn, tmp_path
         turn.run("saved")
 
 
-def test_there_is_no_nudge_without_a_folder(turn):
+def test_there_is_no_nudge_without_a_project(turn, tmp_path):
     """Its note would show in every later session."""
-    turn.run("prompt", cwd="/")
-    turn.work(5)
-    assert turn.run("turn-end", cwd="/") == {}
+    (tmp_path / ".git").mkdir()  # not one git can read
+    for folder in ("/", str(tmp_path)):
+        turn.run("prompt", cwd=folder)
+        turn.work(5)
+        assert turn.run("turn-end", cwd=folder) == {}
 
 
 def test_work_another_hook_asked_for_counts_too(turn):

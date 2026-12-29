@@ -38,8 +38,8 @@ def test_a_worktree_and_a_subfolder_count_as_the_main_checkout(repo, tmp_path):
 
 @pytest.mark.parametrize("origin", [
     "https://github.com/User/Atlas.git", "https://x:secret@github.com/user/atlas/", "git@github.com:user/atlas.git",
-    "ssh://git@host:7999/user/atlas.git", "work:user/atlas", "git@host:/user/atlas.git",
-    "https://host/scm/user/atlas.git", "https://x:p[w@host/user/atlas.git",
+    "ssh://git@host:7999/user/atlas.git", "work:user/atlas",
+    "https://x:p[w@host/user/atlas.git", "me@host:user/atlas/.git",
 ])
 def test_a_repository_is_named_after_its_remotes_owner_and_name(repo, tmp_path, origin):
     _git(repo, "remote", "add", "origin", origin)
@@ -54,13 +54,6 @@ def test_repositories_of_the_same_name_are_told_apart(repo):
     assert project_name(repo) == "work/frontend/api"
 
 
-def test_both_addresses_of_an_azure_repository_give_one_project(repo):
-    _git(repo, "remote", "add", "origin", "https://me@dev.azure.com/org/team/_git/atlas")
-    assert project_name(repo) == "org/team/atlas"
-    _git(repo, "remote", "set-url", "origin", "git@ssh.dev.azure.com:v3/org/team/atlas")
-    assert project_name(repo) == "org/team/atlas"
-
-
 def test_gits_shortcuts_for_addresses_are_applied(repo):
     _git(repo, "config", "url.https://github.com/user/.insteadOf", "me:")
     _git(repo, "remote", "add", "origin", "me:atlas")
@@ -69,6 +62,7 @@ def test_gits_shortcuts_for_addresses_are_applied(repo):
 
 @pytest.mark.parametrize("origin", [
     "git@host:atlas", "git@host:~/atlas.git", "ssh://git@host/~/atlas.git", "../atlas", "/missing/atlas.git",
+    "git@host:/srv/git/atlas.git", "git@host:~/git/atlas.git",
     "file:///missing/atlas", "hg::https://me:secret@host/user/atlas",
 ])
 def test_a_remote_without_an_owner_leaves_the_folder(repo, origin):
@@ -85,11 +79,12 @@ def test_the_only_remote_may_have_another_name(repo):
 
 def test_a_clone_of_a_local_repository_is_the_same_project(repo, tmp_path):
     _git(tmp_path, "clone", str(repo), "copy")
-    _git(tmp_path, "clone", f"file://{tmp_path / 'copy'}", "copy of copy")
-    copies = [tmp_path / "copy", tmp_path / "copy of copy"]
-    assert [project_name(copy) for copy in copies] == ["~/Atlas App"] * 2
+    _git(tmp_path, "clone", str(tmp_path / "copy"), "copy-of-copy")
+    _git(tmp_path, "clone", repo.as_uri(), "shallow")  # with "%20" for the space
+    copies = [tmp_path / "copy", tmp_path / "copy-of-copy", tmp_path / "shallow"]
+    assert [project_name(copy) for copy in copies] == ["~/Atlas App"] * 3
     _git(repo, "remote", "add", "origin", "git@github.com:user/atlas.git")
-    assert [project_name(copy) for copy in copies] == ["user/atlas"] * 2
+    assert [project_name(copy) for copy in copies] == ["user/atlas"] * 3
 
 
 def test_two_clones_of_each_other_end(repo, tmp_path):

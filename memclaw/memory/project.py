@@ -15,18 +15,17 @@ import re
 import subprocess
 import unicodedata
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 _PROJECT_TAG = "project:"
 _GIT_TIMEOUT_S = 5
 # How many clones of clones on this computer are followed to the first one.
 _MAX_LOCAL_CLONES = 5
 
-# "https://host/owner/name.git" or "git@host:owner/name.git"; not a path, nor
-# "file://". Anything unusual is no match: the address may hold a password.
-_REMOTE_PATH = re.compile(r"(?:(?!file:)[\w+.-]+://[^/]*/|[^/:]+:(?!//))([^:@]+)")
-# What Bitbucket and Azure DevOps add to only the HTTPS or only the SSH address.
-_HOSTS_OWN = re.compile(r"^(?:scm|v3)/(?=.+/)|(?<=/)_git/")
+# "https://host/owner/name.git" or "git@host:owner/name.git"; not a path, on
+# this computer or on a server. Anything unusual is no match: the address may
+# hold a password.
+_REMOTE_PATH = re.compile(r"(?:(?!file:)[\w+.-]+://[^/]*/(?!~/)|[^/:]+:(?!/|~/))([^:@]+)")
 # What would end a tag or its line, or be lost at its ends.
 _NOT_IN_A_TAG = re.compile(r"[,\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]|^\s|\s$")
 
@@ -43,7 +42,7 @@ def project_name(folder: Path) -> str | None:
         name = _owner_and_name(address)
         if name:
             return name
-        folder = Path(address.removeprefix("file://"))
+        folder = Path(unquote(address.removeprefix("file://")) if address.startswith("file://") else address)
         original = _git_dir(folder) if folder.is_absolute() else None
         if not original:
             break
@@ -71,19 +70,15 @@ def with_project(tags: list[str], project: str | None) -> list[str]:
 
 def _remote_address(folder: Path) -> str:
     """The address of `origin` or, without one, of the only remote."""
-    remotes = _git(folder, "remote").split()
-    if "origin" not in remotes and len(remotes) != 1:
-        return ""
-    return _git(folder, "remote", "get-url", "origin" if "origin" in remotes else remotes[0])
+    addresses = {name: _git(folder, "remote", "get-url", name) for name in _git(folder, "remote").split()}
+    usable = [address for address in addresses.values() if address]
+    return addresses.get("origin") or (usable[0] if len(usable) == 1 else "")
 
 
 def _owner_and_name(address: str) -> str | None:
     """`owner/name`, or None for an address without an owner."""
     remote = _REMOTE_PATH.fullmatch(address)
-    if not remote:
-        return None
-    path = remote[1].strip("/").removeprefix("~/").removesuffix(".git").lower()
-    path = _HOSTS_OWN.sub("", path)
+    path = remote[1].rstrip("/").removesuffix(".git").strip("/").lower() if remote else ""
     return _tag_safe(path) if "/" in path else None
 
 
