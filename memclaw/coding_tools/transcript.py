@@ -26,15 +26,14 @@ _CODEX_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 # command is a backslash and an "n".
 _CHANGE = re.compile(
     r'"name": "(?:Edit|Write|NotebookEdit)"|\*\*\* Begin Patch'
-    r"|(?:\b|\\n)(?:git (?:-\S+ \S+ )*commit\b|sed -i)|<<-?\s*[\\'\"]*[A-Za-z_]")  # <<: a file's text
-# Work a subagent does, in a transcript of its own.
-_DELEGATION = re.compile(r'"name": "(?:Agent|Task|SendMessage|spawn_agent)"|\btools\.spawn_agent\(')
+    r"|(?:\b|\\n)(?:git (?:-\S+ \S+ )*commit\b|sed -i)"
+    # `cat > file <<EOF`, `cat <<EOF > file`, and a Python script that writes
+    r"|(?:>|\btee\b) ?[^|;&<>]+<<-?\s*[\\'\"]*[A-Za-z_]|<<-?\s*[\\'\"]*\w+[\\'\"]* *>|\.write(?:_text)?\(")
+# A subagent's work is in a transcript of its own.
+_DELEGATIONS = {"Agent", "Task", "spawn_agent"}
 # Tools that do no work: they read the user's notes, or keep track of it.
 _NO_WORK = re.compile(
-    r"ToolSearch|TodoWrite|update_plan|Task(?:Create|Update|List|Get)|AskUserQuestion|EnterPlanMode|ExitPlanMode"
-    r"|\w*memory_(?:search|read)")
-# Codex can call several tools in one script.
-_IN_A_SCRIPT = re.compile(r"\btools\.(\w+)\(")
+    r"ToolSearch|TodoWrite|update_plan|Task(?:Create|Update|List|Get)|EnterPlanMode|\w*memory_(?:search|read)")
 
 
 def did_work(transcript: Path, start: int) -> bool:
@@ -43,16 +42,23 @@ def did_work(transcript: Path, start: int) -> bool:
         call.get("id") or call.get("call_id"): call
         for entry in _entries(transcript, start) for call in _tool_calls(entry)
     }
-    texts = [json.dumps(call) for call in calls.values()]
-    if any(_DELEGATION.search(text) for text in texts):
+    work: list[str] = []
+    changed = False
+    for call in calls.values():
+        tools = [tool for tool in _tools(call) if not _NO_WORK.fullmatch(tool)]
+        work += tools
+        changed = changed or bool(tools and _CHANGE.search(json.dumps(call)))
+    if _DELEGATIONS.intersection(work):
         return True
-    tools = [
-        tool for call, text in zip(calls.values(), texts, strict=True)
-        for tool in _IN_A_SCRIPT.findall(text) or [call.get("name") or ""]
-    ]
-    work = sum(not _NO_WORK.fullmatch(tool) for tool in tools)
-    changed = any(_CHANGE.search(text) for text in texts)
-    return work >= (_CALLS_OF_A_CHANGE if changed else _CALLS_OF_WORK)
+    return len(work) >= (_CALLS_OF_A_CHANGE if changed else _CALLS_OF_WORK)
+
+
+def _tools(call: dict) -> list[str]:
+    """The tools a call uses: several, if it is a script of Codex."""
+    scripted = []
+    if call.get("type") == "custom_tool_call":
+        scripted = re.findall(r"\btools\.(\w+)\(", str(call.get("input")))
+    return scripted or [call.get("name") or ""]
 
 
 def codex_runs_in_a_script(transcript: Path) -> bool:

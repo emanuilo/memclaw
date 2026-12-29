@@ -306,6 +306,8 @@ def test_a_short_turn_gets_no_reminder(turn):
     {"arguments": json.dumps({"cmd": "./check\ngit commit -a"})},
     {"input": {"command": "cd shop\nsed -i '' 's/a/b/' cart.py"}},
     {"input": {"command": "cat > cart.py <<'EOF'\ntotal = 0\nEOF"}},
+    {"input": {"command": "cat <<EOF >> cart.py\ntotal = 0\nEOF"}},
+    {"input": {"command": "python3 - <<'E'\nPath('cart.py').write_text(text)\nE"}},
     {"name": "exec", "input": "*** Begin Patch\n*** Update File: cart.py"},
 ])
 def test_a_change_is_work_in_fewer_calls(turn, call):
@@ -326,8 +328,27 @@ def test_looking_up_notes_is_no_work(turn):
     assert turn.run("turn-end") == {}
 
 
+def test_only_the_calls_that_do_work_can_show_a_change(turn):
+    turn.run("prompt")
+    turn.work(1, name="TaskCreate", input={"subject": "Run git commit"})
+    turn.work(1, name="Read", input={"file_path": "tools.a(tools.b(tools.c("})
+    for command in ("python3 - <<'PY'\nprint(1)\nPY", 'jq . <<< "abc" | head', "echo $((1 << n))"):
+        turn.work(1, input={"command": command})
+    assert turn.run("turn-end") == {}
+
+
+def test_outside_a_project_the_task_itself_is_left_out(turn, tmp_path):
+    texts = []
+    for folder in (tmp_path, ROOT):
+        turn.run("prompt", cwd=str(folder))
+        turn.work(5)
+        texts.append(turn.run("turn-end", cwd=str(folder))["hookSpecificOutput"]["additionalContext"])
+        turn.run("turn-end")
+    assert "leave out the task's own details" in texts[0] and "a short note about the project" in texts[1]
+
+
 def test_every_tool_in_a_codex_script_counts(turn):
-    look_up, run = "await tools.mcp__memclaw__memory_search({});", "await tools.exec_command({});"
+    look_up, run = "await tools.mcp__memclaw__memory_search({});\n", "tools.exec_command({});\n"
     turn.run("prompt", "codex")
     turn.codex_work(3, "custom_tool_call", input=look_up * 3 + run)
     assert turn.run("turn-end", "codex") == {}

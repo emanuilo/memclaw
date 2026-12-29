@@ -87,12 +87,19 @@ save it with memory_save. Otherwise ignore this, and don't mention it.
 # The user has the agent's answer already, and sees this text.
 _TURN_REMINDER = f"""\
 Memclaw: this turn did real work and saved nothing to the user's long-term \
-memory. Save it now with memory_save: a short note about the project with what \
-was done and why, where it stands and what you learned about the repository; \
-and, on its own, any preference, decision or person the user mentioned. Leave \
-out only what no later session needs. {NEVER_SAVE} Then end with one short \
-line, without repeating your answer.
+memory. Save it now with memory_save: {{what}} {NEVER_SAVE} Then end with one \
+short line, without repeating your answer.
 """
+_PROJECT_NOTE = (
+    "a short note about the project with what was done and why, where it stands and what you "
+    "learned about the repository; and, on its own, any preference, decision or person the user "
+    "mentioned. Leave out only what no later session needs."
+)
+# Without a project's tag, a note shows in every later session.
+_NOTE_WITHOUT_PROJECT = (
+    "any preference, decision, person or lasting fact that came up. This folder is no project, "
+    "so leave out the task's own details; if nothing else is left, save nothing."
+)
 
 
 class _Session(NamedTuple):
@@ -296,7 +303,9 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
     if not remind:
         return ""
     _prompt_counter(config, session.id).unlink(missing_ok=True)
-    return _TURN_REMINDER
+    from ..memory import project_name
+
+    return _TURN_REMINDER.format(what=_PROJECT_NOTE if project_name(session.folder) else _NOTE_WITHOUT_PROJECT)
 
 
 def _turn(config: MemclawConfig, session: _Session) -> _Turn:
