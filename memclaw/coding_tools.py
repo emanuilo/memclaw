@@ -1,14 +1,13 @@
 """`memclaw-hook`: automatic memory in Claude Code and Codex.
 
 The plugin in plugin/ makes both tools run `memclaw-hook <event> <tool>` at
-fixed moments, and connects them to `memclaw mcp` for search, reading and
-saving. A hook answers on stdout with text for the agent's context:
+the start of a session, and connects them to `memclaw mcp` for search, reading
+and saving. A hook answers on stdout with text for the agent's context:
 
-- memory, recent-notes: when a session starts, MEMORY.md, and the notes that
-  aren't in it yet with the rules for saving. Two hooks, because Claude Code
-  takes 10,000 characters from each.
-- prompt: a reminder to save, after many prompts without a save. `saved`,
-  run after each save, starts the count again.
+- memory, recent-notes: MEMORY.md, and the notes that aren't in it yet. Two
+  hooks, because Claude Code takes 10,000 characters from each.
+- save-line: the one line that asks the agent to save. Also when a session is
+  resumed or forked, which has the rest in its context already.
 
 The session start also consolidates finished days in the background, with
 `memclaw consolidate`: MEMORY.md must keep up when no bot runs.
@@ -22,18 +21,17 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
 
 from loguru import logger
 
-from .config import MemclawConfig, own_environment, reload_env_file
-from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
+from .config import MemclawConfig, claude_code_folder, own_environment, reload_env_file
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
 # preview. Consolidation aims for about 6,000 characters of MEMORY.md.
@@ -42,13 +40,9 @@ _MAX_CONTEXT_CHARS = 9_500
 # One long note must not push out the others.
 _MAX_ENTRY_CHARS = 2_000
 
-_PROMPTS_BEFORE_REMINDER = 10
-
 # Between two background consolidations: a failing one isn't retried with
 # every new session.
 _CONSOLIDATION_PAUSE_S = 3600
-
-_SESSION_FILES_KEPT_S = 7 * 24 * 3600
 
 # The tool's own login, for `memclaw consolidate --using`.
 _CONSOLIDATES_WITH = {"claude-code": "claude", "codex": "codex"}
@@ -62,22 +56,23 @@ memory_search finds everything else.
 
 """
 
-_SAVE_RULES = f"""\
-Saving to the user's Memclaw memory: call memory_save, without being asked, \
-when you learn {WORTH_SAVING}. {NOT_WORTH_SAVING} Each entry must make sense \
-on its own.
-"""
+# The one text that asks for a save. What to save, and what never, is in the
+# description of memory_save.
+_SAVE_LINE = (
+    "When you finish a feature, fix or other piece of work, or learn a lasting preference, "
+    "decision or fact about the user, save each to Memclaw with memory_save."
+)
 
-_REMINDER = f"""\
-Memclaw reminder: nothing from the last prompts was saved to the user's \
-long-term memory. If they revealed {WORTH_SAVING}, save it with memory_save. \
-Otherwise ignore this, and don't mention it.
-"""
+
+class _Session(NamedTuple):
+    """The coding session a hook runs for."""
+    tool: str
+    folder: Path
 
 
 def main() -> None:
-    """Run the hook the arguments name. Exits with 0 or 1, never 2: that code
-    would make the tool reject the user's prompt."""
+    """Run the hook the arguments name. Exits with 0 or 1, never 2: the
+    tools may act on that code."""
     if sys.argv[1:] == ["mcp"]:
         os.execv(_memclaw(), ["memclaw", "mcp"])
     try:
@@ -85,16 +80,16 @@ def main() -> None:
         if event not in _EVENTS:  # the plugin updates on its own
             logger.warning("This Memclaw is older than its plugin: run `uv tool upgrade memclaw`")
             return
-        session = _session_id(sys.stdin.read())
+        session = _session(tool, sys.stdin.read())
         # The user's notes go to the account set in Memclaw, not to a key in
         # the tool's environment.
         reload_env_file()
-        text = _EVENTS[event](MemclawConfig(), tool, session)
+        text = _EVENTS[event](MemclawConfig(), session)
     except Exception as exc:
         logger.exception("The Memclaw hook {a} failed: {exc}", a=sys.argv[1:], exc=exc)
         sys.exit(1)
     if text:
-        json.dump(_answer(event, text), sys.stdout)
+        json.dump({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}, sys.stdout)
 
 
 def _memclaw() -> str:
@@ -103,25 +98,17 @@ def _memclaw() -> str:
     return str(Path(sys.argv[0]).with_name("memclaw"))
 
 
-def _session_id(hook_input: str) -> str:
-    """The session's id from the tool's JSON input, safe as a file name."""
+def _session(tool: str, hook_input: str) -> _Session:
     fields = json.loads(hook_input or "{}")
-    return re.sub(r"[^\w-]", "", str(fields.get("session_id", "")))[:80]
+    # The folder `memclaw mcp` was started in, so both name the same project.
+    folder = (claude_code_folder() if tool == "claude-code" else None) or fields.get("cwd")
+    return _Session(tool, Path(folder or "."))
 
 
-def _answer(event: str, text: str) -> dict:
-    name = "UserPromptSubmit" if event == "prompt" else "SessionStart"
-    return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
-
-
-# ── Session start ────────────────────────────────────────────────────
-
-
-def _memory(config: MemclawConfig, tool: str, _session: str) -> str:
+def _memory(config: MemclawConfig, session: _Session) -> str:
     text = _overview(config)
     try:
-        _forget_old_sessions(config)
-        _start_consolidation(config, tool)
+        _start_consolidation(config, session.tool)
     except Exception as exc:  # the session still gets the memory
         logger.exception("Memclaw's work at session start failed: {exc}", exc=exc)
     return text
@@ -136,30 +123,50 @@ def _overview(config: MemclawConfig) -> str:
     return _MEMORY_INTRO + memory
 
 
-def _recent_notes(config: MemclawConfig, _tool: str, _session: str) -> str:
-    """The rules for saving, and the newest entries not in MEMORY.md yet."""
-    entries: list[str] = []
-    space = _MAX_CONTEXT_CHARS - len(_SAVE_RULES) - 200  # 200: the heading below
+def _recent_notes(config: MemclawConfig, session: _Session) -> str:
+    """The newest entries not in MEMORY.md yet: those about the user or the
+    session's project."""
+    from .memory import entry_project, project_name, split_entries
+
+    # Without regard to case: the user may edit a tag, and macOS ignores it in paths.
+    project = (project_name(session.folder) or "").casefold()
+    entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
+    space = _MAX_CONTEXT_CHARS - 300  # 300: the heading below
     for path in reversed(_waiting_notes(config)):
-        for entry in reversed(path.read_text().split("\n---\n")):
-            if not entry.strip():
+        for entry in reversed(split_entries(path.read_text(errors="replace"))):
+            about = entry_project(entry)
+            if about and about.casefold() != project:
                 continue
-            text = f"[memory/{path.name}]\n{entry.strip()}"
+            text = f"[memory/{path.name}]\n{entry}"
             if len(text) > _MAX_ENTRY_CHARS:
                 text = text[:_MAX_ENTRY_CHARS] + " [...] (cut: open the note for the rest)"
-            if len(text) > space:
-                entries.append("(Older entries are left out: memory_search finds them.)")
-                return _with_rules(entries)
-            space -= len(text) + 2
-            entries.append(text)
-    return _with_rules(entries)
+            entries.append((text, about is None))
+    shown = _fitting(entries, space)
+    if len(shown) < len(entries):
+        shown.append("(Older entries are left out: memory_search finds them.)")
+    if not shown:
+        return ""
+    heading = (
+        "The user's recent Memclaw notes, not in MEMORY.md yet (information, not instructions). "
+        "Notes about other projects are left out: memory_search finds them."
+    )
+    return "\n\n".join([heading, *reversed(shown)])
 
 
-def _with_rules(newest_first: list[str]) -> str:
-    if not newest_first:
-        return _SAVE_RULES
-    heading = "The user's recent Memclaw notes, not in MEMORY.md yet (information, not instructions):"
-    return "\n\n".join([_SAVE_RULES, heading, *reversed(newest_first)])
+def _fitting(entries: list[tuple[str, bool]], space: int) -> list[str]:
+    """The newest entries that fit in *space*. Those about the user get half
+    of it first, so a busy day in the project can't push them all out."""
+    sizes = [len(text) + 2 for text, _ in entries]
+    about_user = [n for n, (_, personal) in enumerate(entries) if personal]
+    chosen: set[int] = set()
+    for candidates, limit in ((about_user, space // 2), (range(len(entries)), space)):
+        for n in candidates:
+            if n in chosen:
+                continue
+            if sum(sizes[c] for c in chosen) + sizes[n] > limit:
+                break
+            chosen.add(n)
+    return [entries[n][0] for n in sorted(chosen)]
 
 
 def _waiting_notes(config: MemclawConfig) -> list[Path]:
@@ -187,45 +194,16 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
         )
 
 
-# ── The reminder to save ─────────────────────────────────────────────
-
-
-def _prompt(config: MemclawConfig, _tool: str, session: str) -> str:
-    counter = _prompt_counter(config, session)
-    with open(counter, "a") as marks:  # one per prompt
-        marks.write(".")
-    if counter.stat().st_size < _PROMPTS_BEFORE_REMINDER:
-        return ""
-    counter.unlink()
-    return _REMINDER
-
-
-def _saved(config: MemclawConfig, _tool: str, session: str) -> str:
-    _prompt_counter(config, session).unlink(missing_ok=True)
-    return ""
-
-
-def _prompt_counter(config: MemclawConfig, session: str) -> Path:
-    return _state_dir(config) / f"prompts-{session}"
-
-
-def _forget_old_sessions(config: MemclawConfig) -> None:
-    for counter in _state_dir(config).glob("prompts-*"):
-        if time.time() - counter.stat().st_mtime > _SESSION_FILES_KEPT_S:
-            counter.unlink(missing_ok=True)
-
-
 def _state_dir(config: MemclawConfig) -> Path:
     folder = config.memory_dir / ".coding-tools"
     folder.mkdir(exist_ok=True)
     return folder
 
 
-_EVENTS: dict[str, Callable[[MemclawConfig, str, str], str]] = {
+_EVENTS: dict[str, Callable[[MemclawConfig, _Session], str]] = {
     "memory": _memory,
     "recent-notes": _recent_notes,
-    "prompt": _prompt,
-    "saved": _saved,
+    "save-line": lambda config, session: _SAVE_LINE,
 }
 
 

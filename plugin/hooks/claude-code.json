@@ -15,26 +15,13 @@
             "timeout": 30
           }
         ]
-      }
-    ],
-    "UserPromptSubmit": [
+      },
       {
+        "matcher": "startup|resume|fork|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook prompt claude-code",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "mcp__.*memory_save",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook saved claude-code",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook save-line claude-code",
             "timeout": 10
           }
         ]

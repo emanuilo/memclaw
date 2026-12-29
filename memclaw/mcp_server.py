@@ -27,8 +27,7 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from . import __version__
 from .config import MemclawConfig
-from .instructions import NOT_WORTH_SAVING, WORTH_SAVING
-from .memory import MemoryVault, SearchResult
+from .memory import CLIENT_TAG, MemoryVault, SearchResult, project_name, with_project
 
 _DEFAULT_RESULTS = 10
 _MAX_RESULTS = 25
@@ -85,19 +84,28 @@ _SAVE = Tool(
     description=(
         "Add an entry to the user's notes for today. This is their personal, long-term "
         "memory, shared by all their tools. Save when the user asks you to, or when you learn "
-        f"{WORTH_SAVING}. {NOT_WORTH_SAVING} Write an "
-        "entry that makes sense on its own: name the project, people and dates."
+        "something that will matter later: a preference, a decision, a person, what a project "
+        "is and where it stands, or details of the current project, such as how its repository "
+        'works and the progress of a task. Set about to "project" for details of the project or '
+        "folder you are working in: other projects' sessions find them only by searching. Set it to "
+        '"user" for what matters beyond this project, such as the user\'s preferences, decisions '
+        "and people: every session gets it. Never save passwords or other secrets unless the "
+        "user asks. Write an entry that makes sense on its own: name the project, people and dates."
     ),
     inputSchema={
         "type": "object",
         "properties": {
             "content": {"type": "string", "minLength": 1, "description": "The text to save"},
+            "about": {
+                "type": "string", "enum": ["user", "project"],
+                "description": "Whether this is about the user or only about the current project",
+            },
             "tags": {
                 "type": "array", "items": {"type": "string"},
                 "description": "Optional tags for categorization",
             },
         },
-        "required": ["content"],
+        "required": ["content", "about"],
     },
     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
 )
@@ -105,6 +113,8 @@ _SAVE = Tool(
 
 def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
     """The MCP server over *vault*; without `memory_save` if *read_only*."""
+    # For saves after the session's worktree was removed.
+    first_project = None if read_only else _current_project()
     server = Server("memclaw", version=__version__, instructions=_INSTRUCTIONS)
     tools = [_SEARCH, _READ] if read_only else [_SEARCH, _READ, _SAVE]
     offered = {tool.name for tool in tools}
@@ -125,8 +135,11 @@ def build_server(vault: MemoryVault, *, read_only: bool = False) -> Server:
         elif name == _READ.name:
             text = _read(vault, arguments["path"])
         else:
-            tags = [*arguments.get("tags", []), _client_tag(server)]
-            text = await _save(vault, arguments["content"], tags)
+            project = None
+            if arguments["about"] == "project":
+                project = await asyncio.to_thread(_current_project) or first_project
+            tags = with_project(arguments.get("tags", []), project)
+            text = await _save(vault, arguments["content"], [*tags, _client_tag(server)])
         return [TextContent(type="text", text=text)]
 
     return server
@@ -191,7 +204,7 @@ async def _save(vault: MemoryVault, content: str, tags: list[str]) -> str:
         raise ValueError("Nothing to save: the content is empty.")
     if len(content) > _MAX_SAVE_CHARS:
         raise ValueError(f"Not saved: longer than {_MAX_SAVE_CHARS} characters. Save a summary.")
-    path = vault.store.save(content, tags=[" ".join(tag.split()) for tag in tags])
+    path = vault.store.save(content, tags=tags)
     reply = f"Saved to {path.relative_to(vault.config.memory_dir).as_posix()}"
     # The note is written: failing or being slow to index it must not look
     # like a failed save, or the client would save it again.
@@ -203,9 +216,17 @@ async def _save(vault: MemoryVault, content: str, tags: list[str]) -> str:
     return reply
 
 
+def _current_project() -> str | None:
+    """The project of the session: the client starts this process in its folder."""
+    try:
+        return project_name(Path.cwd())
+    except OSError:  # the folder was removed, or may not be read
+        return None
+
+
 def _client_tag(server: Server) -> str:
     """`via:<client>`, from the name the client gave when it connected. It
     helps the user trace an entry; it doesn't prove where it came from."""
     params = server.request_context.session.client_params
     name = params.clientInfo.name if params else ""
-    return "via:" + (re.sub(r"[^a-z0-9._]+", "-", name.lower()).strip("-")[:40] or "mcp")
+    return CLIENT_TAG + (re.sub(r"[^a-z0-9._]+", "-", name.lower()).strip("-")[:40] or "mcp")

@@ -206,11 +206,34 @@ class TestMessage:
         assert "day 3 " in fake_backend.one_shot_calls[1]["user"]
 
     @pytest.mark.asyncio
-    async def test_single_oversized_file_is_truncated_not_stuck(self, cfg, fake_backend, consolidator):
+    async def test_a_single_oversized_entry_isnt_stuck(self, cfg, fake_backend, consolidator):
         fake_backend.one_shot_response = "# Personal Memory\n## Facts\n- x\n## Index"
         _daily(cfg, date(2025, 3, 1), "y" * (BUDGET + 20000))
         assert await consolidator.consolidate(force=True)
         assert _consolidated_through(cfg) == "2025-03-01"
+
+    @pytest.mark.asyncio
+    async def test_an_oversized_day_is_sent_whole_in_parts(self, cfg, fake_backend, consolidator):
+        fake_backend.one_shot_response = VALID + "- from the first part"
+        notes = "".join(f"## 09:00 - Note\n\nstep {n}. " + "x" * 9000 + "\n\n---\n" for n in range(12))
+        _daily(cfg, date(2025, 3, 1), notes + "## 22:00 - Note\n\nPrefers tea\n\n---\n")
+
+        await consolidator.consolidate(force=True)
+
+        first, second = (call["user"] for call in fake_backend.one_shot_calls)
+        assert all(f"step {n}. " in first + second for n in range(12)) and "Prefers tea" in second
+        assert "### 2025-03-01" in first and "### 2025-03-01" in second
+        assert "from the first part" not in first and "from the first part" in second
+        assert max(len(first), len(second)) < BUDGET + 5000
+        assert _consolidated_through(cfg) == "2025-03-01"
+
+    @pytest.mark.asyncio
+    async def test_a_failed_part_writes_nothing(self, cfg, fake_backend, consolidator):
+        fake_backend.one_shot_response = "API Error"
+        _daily(cfg, date(2025, 3, 1), "y" * (BUDGET + 20000))
+        with pytest.raises(RuntimeError):
+            await consolidator.consolidate(force=True)
+        assert len(fake_backend.one_shot_calls) == 1 and not (cfg.memory_dir / "meta.json").exists()
 
     @pytest.mark.asyncio
     async def test_consolidation_is_told_todays_date(self, cfg, fake_backend, consolidator):

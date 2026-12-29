@@ -6,6 +6,29 @@ from pathlib import Path
 
 from ..config import MemclawConfig
 
+# Starts the tag that names the tool an entry came from over MCP.
+CLIENT_TAG = "via:"
+
+# Only an entry's own heading looks like this: `MemoryStore.save` lowers one
+# in its text by a level.
+_ENTRY_HEADING = re.compile(r"^(?=## \d\d:\d\d - )", re.MULTILINE)
+# An entry saved over MCP, which tags each one, and what the user typed below.
+_TAGGED_ENTRY = re.compile(rf"(.*^Tags: [^\n]*\b{CLIENT_TAG}[^\n]*)\n\n---$(.*)", re.MULTILINE | re.DOTALL)
+# The first saves of a day can each add the title.
+_TITLE = re.compile(r"^# \w+, \w+ \d\d, \d{4}$", re.MULTILINE)
+
+
+def split_entries(daily_text: str) -> list[str]:
+    """The entries of a daily file, oldest first. A "---" alone doesn't end
+    one: its text may contain it. Text the user typed is kept apart from the
+    tagged entries around it, so it never gets their project."""
+    parts: list[str] = []
+    for block in _ENTRY_HEADING.split(_TITLE.sub("", daily_text)):
+        tagged = _TAGGED_ENTRY.match(block)
+        parts.extend(tagged.groups() if tagged else (block,))
+    entries = (f"\n{part.strip()}".removesuffix("\n---").strip() for part in parts)
+    return [entry for entry in entries if entry]
+
 
 class MemoryStore:
     """Manages reading and writing memory markdown files.
@@ -41,7 +64,7 @@ class MemoryStore:
         timestamp = now.strftime("%H:%M")
 
         entry = f"\n## {timestamp} - {entry_type.title()}\n\n"
-        entry += content.strip() + "\n"
+        entry += _ENTRY_HEADING.sub("#", content.strip()) + "\n"
         if tags:
             entry += f"\nTags: {', '.join(tags)}\n"
         entry += "\n---\n"

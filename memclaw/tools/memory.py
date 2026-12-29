@@ -7,7 +7,7 @@ from typing import Any
 
 from loguru import logger
 
-from ..memory import SearchResult
+from ..memory import SearchResult, with_project
 from .context import Tool, ToolContext, index_written
 
 _MAX_SEARCH_RESULTS = 25
@@ -67,7 +67,8 @@ def _format_results(results: list[SearchResult]) -> str:
 async def memory_save(ctx: ToolContext, args: dict) -> str:
     content: str = args["content"]
     entry_type: str = args.get("entry_type", "note")
-    tags = args.get("tags")
+    # Only a coding session has a project: its mark would hide this note there.
+    tags = with_project(args.get("tags") or [], None)
     # A "permanent" flag from an older session is ignored: MEMORY.md is
     # written only by consolidation.
     file_path = ctx.store.save(content, entry_type=entry_type, tags=tags)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -57,14 +59,14 @@ async def test_offers_only_the_three_memory_tools(vault):
 
     assert set(tools) == {"memory_search", "memory_read", "memory_save"}
     guidance = tools["memory_save"].description
-    assert "Never save passwords" in guidance and "task progress" in guidance
+    assert "Never save passwords" in guidance and "details of the current project" in guidance
 
 
 @pytest.mark.asyncio
 async def test_read_only_neither_offers_nor_accepts_saving(vault):
     async with _connect(vault, read_only=True) as session:
         tools = {t.name for t in (await session.list_tools()).tools}
-        error = await _call_error(session, "memory_save", content="must not be kept")
+        error = await _call_error(session, "memory_save", about="user", content="must not be kept")
 
     assert tools == {"memory_search", "memory_read"}
     assert "Unknown tool" in error
@@ -107,7 +109,7 @@ async def test_search_without_matches_and_with_a_bad_limit(vault):
 @pytest.mark.asyncio
 async def test_a_whole_number_limit_may_be_a_json_float(vault):
     async with _connect(vault) as session:
-        await _call(session, "memory_save", content="A fact")
+        await _call(session, "memory_save", about="user", content="A fact")
         assert "A fact" in await _call(session, "memory_search", query="fact", limit=5.0)
 
 
@@ -159,7 +161,7 @@ async def test_search_covers_no_more_than_read(vault):
 async def test_a_saved_entry_is_tagged_with_the_client_and_searchable(vault):
     async with _connect(vault) as session:
         reply = await _call(
-            session, "memory_save", content="The Atlas project ships in March", tags=["atlas\nplan"],
+            session, "memory_save", about="user", content="The Atlas project ships in March", tags=["atlas\nplan"],
         )
         found = await _call(session, "memory_search", query="Atlas project ships")
 
@@ -175,16 +177,61 @@ async def test_a_saved_entry_is_tagged_with_the_client_and_searchable(vault):
 ])
 async def test_the_client_name_is_made_safe_for_a_tag(vault, client, tag):
     async with _connect(vault, client=client) as session:
-        await _call(session, "memory_save", content="A fact")
+        await _call(session, "memory_save", about="user", content="A fact")
 
     assert f"\nTags: {tag}\n" in vault.config.daily_file().read_text()
 
 
 @pytest.mark.asyncio
+async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent_says(vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    repo = tmp_path / "Atlas"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.chdir(repo)
+    async with _connect(vault) as session:
+        shutil.rmtree(repo)  # the session outlives its worktree
+        await _call(session, "memory_save", about="project", content="Run make first", tags=["a, project:evil"])
+        await _call(session, "memory_save", about="user", content="Prefers tea", tags=["Project:evil"])
+        assert "Run make first" in await _call(session, "memory_search", query="make")
+
+    text = vault.config.daily_file().read_text()
+    assert "Run make first\n\nTags: a, project:~/Atlas, via:claude-code\n" in text
+    assert "Prefers tea\n\nTags: via:claude-code\n" in text
+
+
+@pytest.mark.asyncio
+async def test_the_project_is_the_sessions_folder_as_it_is_now(vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    folder = tmp_path / "atlas"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    async with _connect(vault) as session:
+        await _call(session, "memory_save", about="project", content="No repository yet")
+        subprocess.run(["git", "init", "-q"], check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:user/atlas.git"], check=True)
+        await _call(session, "memory_save", about="project", content="Run make first")
+        shutil.rmtree(folder)
+    async with _connect(vault) as session:  # it also starts in a removed folder
+        await _call(session, "memory_save", about="project", content="No folder")
+
+    text = vault.config.daily_file().read_text()
+    tags = [line for line in text.splitlines() if line.startswith("Tags: ")]
+    assert tags == [
+        "Tags: project:~/atlas, via:claude-code", "Tags: project:user/atlas, via:claude-code", "Tags: via:claude-code"]
+
+
+@pytest.mark.asyncio
+async def test_the_server_starts_in_a_folder_it_may_not_read(vault):
+    with patch("memclaw.mcp_server.Path.cwd", side_effect=PermissionError):
+        async with _connect(vault) as session:
+            await _call(session, "memory_save", about="project", content="A fact")
+
+
+@pytest.mark.asyncio
 async def test_blank_or_huge_content_is_not_saved(vault):
     async with _connect(vault) as session:
-        await _call_error(session, "memory_save", content=" \n")
-        assert "Save a summary" in await _call_error(session, "memory_save", content="x" * 20_001)
+        await _call_error(session, "memory_save", about="user", content=" \n")
+        assert "Save a summary" in await _call_error(session, "memory_save", about="user", content="x" * 20_001)
     assert not vault.config.daily_file().exists()
 
 
@@ -193,7 +240,7 @@ async def test_a_save_succeeds_when_indexing_fails(vault):
     """Reported as failed, the client would save the entry a second time."""
     with patch.object(vault.index, "get_embeddings", AsyncMock(side_effect=RuntimeError("offline"))):
         async with _connect(vault) as session:
-            reply = await _call(session, "memory_save", content="Kept while offline")
+            reply = await _call(session, "memory_save", about="user", content="Kept while offline")
     assert "not fully searchable yet" in reply
 
     async with _connect(vault) as session:
@@ -205,7 +252,7 @@ async def test_a_save_doesnt_wait_for_slow_indexing(vault, monkeypatch):
     monkeypatch.setattr("memclaw.mcp_server._INDEX_TIMEOUT_S", 0.05)
     with patch.object(vault.index, "get_embeddings", lambda texts: asyncio.sleep(30)):
         async with _connect(vault) as session:
-            assert "not fully searchable yet" in await _call(session, "memory_save", content="A fact")
+            assert "not fully searchable yet" in await _call(session, "memory_save", about="user", content="A fact")
 
 
 @pytest.mark.asyncio
@@ -236,7 +283,7 @@ async def test_the_command_over_stdio_keeps_text_out_of_its_logs(tmp_path: Path)
     with open(log, "w") as errlog:
         async with stdio_client(params, errlog=errlog) as streams, ClientSession(*streams) as session:
             await session.initialize()
-            await _call(session, "memory_save", content="zebra-content")
+            await _call(session, "memory_save", about="user", content="zebra-content")
             assert "zebra-content" in await _call(session, "memory_search", query="zebra-query zebra-content")
             # Invalid on purpose: the MCP library would log the whole message.
             await _call_error(session, "memory_search", query=["zebra-invalid"])
@@ -268,7 +315,7 @@ async def test_without_a_key_notes_are_found_by_keyword(tmp_path: Path):
     )
     async with stdio_client(params) as streams, ClientSession(*streams) as session:
         await session.initialize()
-        saved = await _call(session, "memory_save", content="Prefers pnpm over npm")
+        saved = await _call(session, "memory_save", about="user", content="Prefers pnpm over npm")
         assert "not searchable" not in saved
         assert "Prefers pnpm" in await _call(session, "memory_search", query="which one, pnpm?")
 

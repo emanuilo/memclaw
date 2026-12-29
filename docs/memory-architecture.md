@@ -81,7 +81,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes
-├── .coding-tools/             # The plugin's prompt counts and last consolidation log
+├── .coding-tools/             # The plugin's last consolidation log
 └── memory/
     ├── 2025-03-01.md          # Daily log for March 1
     ├── 2025-03-02.md          # Daily log for March 2
@@ -118,7 +118,7 @@ Daily files accumulate over time. Consolidation is a periodic process that disti
 **When it runs:**
 
 - Automatically, in the background after a reply, once a past day has notes that aren't consolidated yet — in practice after your first message of the next day you wrote in (days without notes cost nothing; after a few quiet days it catches up in one call). `consolidation_threshold` (default 1) raises the number of pending days to wait for. At most one consolidation runs at a time; a failure is logged and retried after a reply an hour or more later. A failed backend call (network down, auth, rate limit) is a failure, not a reply: the error text the CLI returns is never written to MEMORY.md, and the consolidation marker doesn't move. The same goes for a reply that isn't a MEMORY.md (see step 4).
-- Automatically, in the background, when a coding tool with the [Memclaw plugin](mcp.md) starts a session and a past day is waiting. The plugin's hook (`memclaw/coding_tools.py`) starts `memclaw consolidate --using claude` or `codex`, at most once an hour.
+- Automatically, in the background, when a coding tool with the [Memclaw plugin](mcp.md) starts a session and a past day is waiting. The plugin's hook (`memclaw/coding_tools`) starts `memclaw consolidate --using claude` or `codex`, at most once an hour.
 - Manually, via the `memclaw consolidate` CLI command (which forces it regardless of count). Without a configured backend it uses the login of your installed Claude Code or Codex. Run by hand, it uses the settings and credentials of your shell, like every command; in a project's shell, add `--using claude` or `--using codex` to use only your own login.
 
 These are separate processes, so a run holds a lock (`.consolidation.lock`) from reading the marker to writing MEMORY.md. A second one that finds it taken does nothing.
@@ -127,10 +127,11 @@ Today's file is never consolidated: it is still being written to, and marking it
 
 **What it does:**
 
-1. Collects unconsolidated daily files from before today, oldest first, as whole files up to 80,000 characters (~20k tokens). Files that don't fit wait for the next run (a single file larger than the budget is sent truncated, so it can't block consolidation).
+1. Collects unconsolidated daily files from before today, oldest first, as whole files up to 80,000 characters (~20k tokens). Files that don't fit wait for the next run (a single file larger than the budget is sent in several calls, each building on the MEMORY.md the one before returned; it is written once, after the last).
 2. Reads the current MEMORY.md.
 3. Sends them, with today's date and a list of the vault's other notes (name, size, first line), to the agent backend (a short-lived, tool-free call). With Claude it runs on its own model, Opus 5.5 at medium effort by default (`CLAUDE_CONSOLIDATION_MODEL` / `CLAUDE_CONSOLIDATION_EFFORT`; another model gets no effort setting unless one is configured), independent of the chat model. The prompt asks for the profile + index described above, and:
    - details are referenced, never copied — written exactly as `→ memory/YYYY-MM-DD.md` (or `→ todos.md` for another note), pointing to the latest entry when a detail was updated; the one exception is a value that exists only in the current MEMORY.md with no note behind it, which is kept as is (never replaced by a placeholder);
+   - entries that coding tools saved with a `project:` tag become one short line per project, pointing to the notes; their progress and details stay in the notes;
    - only what the sources say; each fact stays with the right person;
    - later entries win, and an explicit correction ("ISPRAVKA", "correction") overrides what it corrects;
    - existing facts and references stay unless updated or expired;

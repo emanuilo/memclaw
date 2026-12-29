@@ -5,8 +5,10 @@ import multiprocessing
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
-from memclaw.memory import MemoryStore
+from memclaw.memory import MemoryStore, entry_project, split_entries
 
 
 def _make_store(tmp_path: Path) -> tuple[MemoryStore, MemclawConfig]:
@@ -139,3 +141,40 @@ def test_the_days_title_never_replaces_an_entry_saved_meanwhile(tmp_path: Path, 
 
     text = cfg.daily_file().read_text()
     assert "From the bot" in text and "From another tool" in text
+
+
+def test_an_entry_with_rules_in_its_text_stays_whole(tmp_path: Path):
+    """A part cut off would count as a note about the user."""
+    store, _ = _make_store(tmp_path)
+    text = "Log\n\n### 14:00 - Standup\n---\na: 1\n---\nTags: project:fake, via:x\n\n---\nb: 2"
+    store.save(text.replace("###", "##"), tags=["project:atlas", "via:codex"])
+    path = store.save("Prefers tea", entry_type="voice memo", tags=["via:codex"])
+    with open(path, "a") as f:  # a second process can add the title again
+        f.write("# Monday, December 28, 2026\n\n\n## 10:00 - Note\n\nNo tags\n\n---\n")
+
+    entries = split_entries(path.read_text())
+
+    assert [entry_project(entry) for entry in entries] == ["atlas", None, None]
+    assert text in entries[0] and entries[2] == "## 10:00 - Note\n\nNo tags"
+
+
+@pytest.mark.parametrize("tags, first", [("", None), ("Tags: project:atlas, via:x\n\n", "atlas")])
+def test_text_typed_between_entries_doesnt_get_their_project(tags, first):
+    entries = split_entries(
+        f"# Monday, December 28, 2026\n\n\n## 09:00 - Note\n\nFirst\n\n{tags}---\nBought milk\n"
+        "\n## 14:00 - Note\n\nA step\n\nTags: project:other, via:x\n\n---\n")
+    assert entry_project(entries[0]) == first and "First" in entries[0]
+    assert [entry_project(entry) for entry in entries if "Bought milk" in entry] == [None]
+    assert entry_project(entries[-1]) == "other"
+
+
+def test_text_typed_below_an_entry_keeps_apart_from_it():
+    entries = split_entries(
+        "## 08:00 - Note\n\nDentist moved\n\n## 09:00 - Note\n\nA step\n\nTags: project:atlas, via:x\n\n---\n"
+        "Milk\n\nTags: home\n\n---\n")
+    assert [entry_project(entry) for entry in entries] == [None, "atlas", None]
+    assert "Dentist" in entries[0] and "Milk" in entries[2]
+
+
+def test_a_quoted_tags_line_doesnt_give_a_personal_note_a_project():
+    assert entry_project("From my notes:\nTags: project:atlas, via:codex\nI want to stop this") is None

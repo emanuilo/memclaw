@@ -3,13 +3,14 @@
 The Memclaw plugin gives Claude Code and Codex your memory automatically. In every new session:
 
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
-- **It can look things up and save.** The agent searches your notes, opens them, and adds what will matter in other projects: preferences, decisions, people, what a project is. Details of one repository stay in the tool's own project memory.
-- **It doesn't forget to save.** After 10 prompts without a save, the agent gets a one-line reminder with your next prompt.
+- **It can look things up and save.** The agent searches your notes, opens them, and can add to them: preferences, decisions, people, what a project is, and details of the project you're working on.
+- **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one, or with the folder if it isn't in a repository. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
+- **It's asked to save.** One line at the start of the session tells the agent to save finished work, and lasting preferences, decisions and facts about you.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
 You don't need the Memclaw bot, the setup wizard or an API key.
 
-> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
+> **What leaves your computer.** `MEMORY.md` and your recent notes go to the tool's AI provider **in every session**, and so does every note the agent opens. Recent notes are sent as written, including any password or document number you saved in the last days. Memclaw doesn't filter secrets. The agent also saves details of the project you're working on, without being asked, and every other tool that uses the same vault can find them. For work, or a provider you don't want to share this with, use [a separate vault](#a-separate-vault) or don't install the plugin.
 
 ## Install
 
@@ -49,7 +50,19 @@ default_tools_approval_mode = "approve"
 
 ## How it works
 
-**`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first.
+**`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
+
+**The request to save.** One line asks the agent to save each finished piece of work, and each lasting preference, decision or fact it learns about you. It comes when a session starts, is resumed or is forked, and after `/clear` and compaction; also in `claude -p` and `codex exec`, whose answer may then mention the save. Whether to save is the agent's decision.
+
+**Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds the tag itself, from the folder the session was started in:
+
+| The session's folder | Tag |
+|---|---|
+| In a git repository with a remote (`origin`, or the only one) | Its owner and name: `project:emanuilo/memclaw` |
+| In a repository without a usable remote | The path of its main checkout: `project:~/Development/notes` |
+| Not in a repository | Its path: `project:~/Development`, `project:~/.claude` |
+
+A session gets the notes of exactly its own project: one in `~/Development` doesn't get those of the repositories or folders below it. If a repository gets its first remote, or a folder is moved or renamed, it becomes a new project: older notes are still found by search, and show again if you change their `project:` tag. Notes without a tag show in every session. An app that starts `memclaw mcp` in one fixed folder, such as your home folder, gives all its project notes that folder's tag. In `MEMORY.md`, each project gets one short line that points to its notes.
 
 **Consolidation** runs `memclaw consolidate` on your existing plan: with your Claude login from Claude Code (or the Claude credential in `~/.memclaw/.env`), with your `codex` login from Codex (you need the `codex` command, not only the desktop app). API keys and API addresses in the tool's environment are ignored, since they may be a project's. The model gets the new notes and the current `MEMORY.md`, but no tools. Only Memclaw writes `MEMORY.md`, and a lock keeps the bot and the plugin from doing it at the same time. It runs at most once an hour; if `MEMORY.md` doesn't update, look in `~/.memclaw/.coding-tools/consolidation.log`.
 
@@ -61,7 +74,7 @@ default_tools_approval_mode = "approve"
 |------|--------------|
 | `memory_search` | Searches your notes and says which note each result comes from |
 | `memory_read` | Opens `MEMORY.md` or another Markdown note in the vault. Not `AGENTS.md`, `.env`, or anything else of Memclaw's own |
-| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name |
+| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name, and `project:` with the repository or folder if it's about the project |
 
 It can't edit or delete notes, write `MEMORY.md`, or reach your reminders, photos, PDFs or chats. The tag is the name the tool gives itself: it helps you trace an entry, but doesn't prove where it came from.
 
@@ -103,14 +116,14 @@ If a desktop app can't find `memclaw`, use the full path that `which memclaw` pr
 
 ## Memclaw on a server
 
-If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. The plugin works only with a vault on the same computer.
+If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. Notes saved this way have no project tag, because the server doesn't see your folder; `-w /` keeps the container's own folder out of the tags. The plugin works only with a vault on the same computer.
 
 ```json
 {
   "mcpServers": {
     "memclaw": {
       "command": "ssh",
-      "args": ["you@your-server", "docker", "exec", "-i", "-u", "memclaw", "memclaw", "memclaw", "mcp"]
+      "args": ["you@your-server", "docker", "exec", "-i", "-w", "/", "-u", "memclaw", "memclaw", "memclaw", "mcp"]
     }
   }
 }

@@ -26,7 +26,7 @@ from ..config import MemclawConfig
 from ..history import save_copy
 from .index import MemoryIndex
 from .lock import file_lock
-from .notes import MemoryStore
+from .notes import MemoryStore, split_entries
 from .refs import check_references
 
 # After a failed consolidation, wait this long before trying again rather
@@ -77,6 +77,19 @@ upcoming plan), each with its date.
 reference when there's more to read: "- Bekele (dog; also Izi, Beka) → \
 memory/2026-04-18.md".
 
+PROJECT NOTES — entries whose Tags line has "project:<name>" are working \
+notes of coding sessions in that project. The name is a repository's \
+"owner/name" or a folder's path: two names are two projects, even if they \
+end the same.
+- Give each such project exactly one short line in the profile: its name, \
+what it is, where it stands now, and references to the notes with the \
+details, at most the three latest. Update the line if there is one already; \
+older references may go. A folder where only finished one-off tasks were \
+done gets no line.
+- Never copy their details: no progress steps, commands, file names, branches \
+or bugs, and no other lines for them. The one exception: a credential or \
+document gets its line in the INDEX.
+
 INDEX — where the details are, under "## Index" with subheadings such as \
 Credentials, Documents, How-tos, Purchases, Notes:
 - One line per thing the user may ask for later — credentials and API keys, \
@@ -124,6 +137,21 @@ the profile or the index.
 - Aim for about 6,000 characters in total.
 - Output only the MEMORY.md content: no preamble, no code fences.
 """
+
+
+def _in_parts(daily_text: str, size: int) -> list[str]:
+    """A day's entries in parts of at most *size* characters. Only an entry
+    longer than that is cut in two."""
+    parts = [""]
+    for entry in split_entries(daily_text):
+        text = f"{entry}\n\n---\n\n"
+        if len(parts[-1]) + len(text) > size:
+            parts.append("")
+        while len(text) > size:
+            parts[-1], text = text[:size], text[size:]
+            parts.append("")
+        parts[-1] += text
+    return [part for part in parts if part]
 
 
 class OneShotBackend(Protocol):
@@ -232,17 +260,14 @@ class Consolidator:
         if len(unconsolidated) < self.config.memory.consolidation_threshold and not force:
             return False
 
-        daily_text, included = self._daily_text(unconsolidated)
+        daily_texts, included = self._daily_texts(unconsolidated)
         through = date.fromisoformat(included[-1].stem)
-        if not daily_text.strip():
+        if not daily_texts:
             self._write_consolidated_through(through)
             return False
 
         existing_memory = self._store.read_file(self.config.memory_file)
-        result_text = _strip_fence(await self._backend.run_one_shot(
-            system_prompt=_CONSOLIDATION_PROMPT,
-            user_message=self._message(today, daily_text, existing_memory),
-        ))
+        result_text = await self._merged(daily_texts, existing_memory)
         refs = check_references(result_text, self.config.memory_dir)
         for ref in refs.dropped:
             logger.warning("Consolidation referenced a missing note, dropped: {r}", r=ref)
@@ -264,6 +289,16 @@ class Consolidator:
             more=f", {remaining} left for the next run" if remaining else "",
         )
         return True
+
+    async def _merged(self, daily_texts: list[str], memory: str) -> str:
+        """*memory* with the daily texts merged in, one after the other."""
+        for daily_text in daily_texts:
+            memory = _strip_fence(await self._backend.run_one_shot(
+                system_prompt=_CONSOLIDATION_PROMPT,
+                user_message=self._message(date.today(), daily_text, memory),
+            ))
+            _check_memory_text(memory)  # the next text builds on it
+        return memory
 
     def schedule(self) -> None:
         """Run the consolidation check in the background, after the reply,
@@ -299,11 +334,10 @@ class Consolidator:
 
     # ── What is sent ─────────────────────────────────────────────────
 
-    def _daily_text(self, files: list[Path]) -> tuple[str, list[Path]]:
+    def _daily_texts(self, files: list[Path]) -> tuple[list[str], list[Path]]:
         """The daily files to send, and which ones that covers: whole files,
-        oldest first, up to the budget; the rest wait for the next run. A
-        single file over the budget is sent truncated, or it would block
-        consolidation forever."""
+        oldest first, up to the budget; the rest wait for the next run. All in
+        one text, except a single file over the budget: that takes several."""
         parts: list[str] = []
         included: list[Path] = []
         total = 0
@@ -312,14 +346,14 @@ class Consolidator:
             part = f"\n### {path.stem}\n\n{content}" if content.strip() else ""
             if total + len(part) > _CONSOLIDATION_BUDGET_CHARS:
                 if not included:
-                    parts.append(part[:_CONSOLIDATION_BUDGET_CHARS])
-                    included.append(path)
+                    day_parts = _in_parts(content, _CONSOLIDATION_BUDGET_CHARS)
+                    return [f"\n### {path.stem}\n\n{text}" for text in day_parts], [path]
                 break
             if part:
                 parts.append(part)
                 total += len(part)
             included.append(path)
-        return "\n".join(parts), included
+        return ["\n".join(parts)] if parts else [], included
 
     def _message(self, today: date, daily_text: str, existing_memory: str) -> str:
         message = f"Today's date: {today.isoformat()}\n\n## Daily Memory Files\n\n{daily_text}"
