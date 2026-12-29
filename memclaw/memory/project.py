@@ -70,9 +70,10 @@ def with_project(tags: list[str], project: str | None) -> list[str]:
 
 def _remote_address(folder: Path) -> str:
     """The address of `origin` or, without one, of the only remote."""
-    addresses = {name: _git(folder, "remote", "get-url", name) for name in _git(folder, "remote").split()}
-    usable = [address for address in addresses.values() if address]
-    return addresses.get("origin") or (usable[0] if len(usable) == 1 else "")
+    remotes = _git(folder, "remote").split()
+    if "origin" not in remotes and len(remotes) != 1:
+        return ""
+    return _git(folder, "remote", "get-url", "origin" if "origin" in remotes else remotes[0])
 
 
 def _owner_and_name(address: str) -> str | None:
