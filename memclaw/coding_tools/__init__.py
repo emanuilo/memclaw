@@ -7,8 +7,8 @@ saving. A hook answers on stdout with text for the agent's context:
 - memory, recent-notes: when a session starts, MEMORY.md, and the notes that
   aren't in it yet. Two hooks, because Claude Code takes 10,000 characters
   from each.
-- turn-end: when a turn did real work and saved nothing, a short nudge. The
-  agent goes on once, and decides whether the task is done and worth a note.
+- turn-end: when a turn did real work in a project and saved nothing, a nudge.
+  The agent goes on once, and decides whether the task is done.
 - prompt, saved: they add no text. They tell turn-end where the turn began,
   and that it saved.
 
@@ -261,10 +261,19 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
     nudge = (
         turn.start is not None and not turn.nudged
         and did_work(transcript, turn.start) and not _runs_in_a_script(session, transcript)
+        and _in_a_project(session)
     )
     # The next turn may start without a prompt, when a background task ends.
     _start_turn(config, session, nudged=nudge)
     return _NUDGE if nudge else ""
+
+
+def _in_a_project(session: _Session) -> bool:
+    """Outside one, a note on a finished task has no project's tag, and every
+    later session would get it."""
+    from ..memory import project_name
+
+    return project_name(session.folder) is not None
 
 
 def _turn(config: MemclawConfig, session: _Session) -> _Turn:

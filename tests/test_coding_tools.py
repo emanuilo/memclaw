@@ -192,13 +192,14 @@ def test_a_session_id_cant_leave_the_folder(vault, hook):
 
 @pytest.fixture
 def turn(vault, tmp_path, monkeypatch):
-    """A session with a transcript. Answers with what the tool gets when a turn ends."""
-    transcript = tmp_path / "transcript.jsonl"
+    """A session in a repository, with a transcript. Answers with what the tool gets when a turn ends."""
+    transcript, repo = tmp_path / "transcript.jsonl", tmp_path / "atlas"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
     ids = itertools.count()
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
 
     def _run(event: str, tool: str = "claude-code", **fields) -> dict:
-        given = {"session_id": "s1", "transcript_path": str(transcript), **fields}
+        given = {"session_id": "s1", "cwd": str(repo), "transcript_path": str(transcript), **fields}
         ran = io.StringIO()
         monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
@@ -231,6 +232,13 @@ def test_a_turn_of_work_without_a_save_is_followed_by_one_nudge(turn):
     turn.work(9)  # the step the nudge added
     assert turn.run("turn-end") == {}
     assert turn.run("turn-end") == {}
+
+
+def test_outside_a_project_there_is_no_nudge(turn):
+    """Its note would show in every later session."""
+    turn.run("prompt", cwd="/")
+    turn.work(5)
+    assert turn.run("turn-end", cwd="/") == {}
 
 
 def test_work_another_hook_asked_for_counts_too(turn):
