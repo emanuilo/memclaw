@@ -202,8 +202,8 @@ def test_every_start_of_a_session_brings_the_line_and_a_resumed_one_only_that(ho
     groups = json.loads((ROOT / "plugin" / "hooks" / f"{tool}.json").read_text())["hooks"]["SessionStart"]
     events = {source: [event for group in groups if source in group["matcher"].split("|")
                        for h in group["hooks"] for event in re.findall(r"memclaw-hook ([\w-]+)", h["command"])]
-              for source in ("startup", "clear", "compact", "resume")}
-    assert events.pop("resume") == ["save-line"]
+              for source in ("startup", "clear", "compact", "resume", "fork")}
+    assert events.pop("resume") == events.pop("fork") == ["save-line"]
     assert all(each == ["memory", "recent-notes", "save-line"] for each in events.values())
     line = hook("save-line", tool=tool)
     assert "memory_save" in line and "\n" not in line

@@ -52,7 +52,7 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
-**The reminder to save.** One line: "When you think a feature, fix or other real piece of work is done, save it to Memclaw with memory_save." The agent gets it when a session starts or is resumed, and after `/clear` and compaction. Whether to save is its decision.
+**The request to save.** One line asks the agent to save to Memclaw when it thinks a real piece of work is done. It comes when a session starts, is resumed or is forked, and after `/clear` and compaction; also in `claude -p` and `codex exec`, whose answer may then mention the save. Whether to save is the agent's decision.
 
 **Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds the tag itself, from the folder the session was started in:
 

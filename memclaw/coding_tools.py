@@ -7,7 +7,7 @@ and saving. A hook answers on stdout with text for the agent's context:
 - memory, recent-notes: MEMORY.md, and the notes that aren't in it yet. Two
   hooks, because Claude Code takes 10,000 characters from each.
 - save-line: the one line that asks the agent to save. Also when a session is
-  resumed, which has the rest in its context already.
+  resumed or forked, which has the rest in its context already.
 
 The session start also consolidates finished days in the background, with
 `memclaw consolidate`: MEMORY.md must keep up when no bot runs.
