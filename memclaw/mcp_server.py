@@ -86,8 +86,8 @@ _SAVE = Tool(
         "memory, shared by all their tools. Save when the user asks you to, or when you learn "
         "something that will matter later: a preference, a decision, a person, what a project "
         "is and where it stands, or details of the current project, such as how its repository "
-        'works and the progress of a task. Set about to "project" for details of the project you '
-        "are working in: other projects' sessions find them only by searching. Set it to "
+        'works and the progress of a task. Set about to "project" for details of the project or '
+        "folder you are working in: other projects' sessions find them only by searching. Set it to "
         '"user" for what matters beyond this project, such as the user\'s preferences, decisions '
         "and people: every session gets it. Never save passwords or other secrets unless the "
         "user asks. Write an entry that makes sense on its own: name the project, people and dates."

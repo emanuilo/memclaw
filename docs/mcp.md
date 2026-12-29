@@ -4,7 +4,7 @@ The Memclaw plugin gives Claude Code and Codex your memory automatically. In eve
 
 - **It knows you.** `MEMORY.md`, your overview, is in the agent's context, with your recent notes that aren't in it yet.
 - **It can look things up and save.** The agent searches your notes, opens them, and can add to them: preferences, decisions, people, what a project is, and details of the project you're working on.
-- **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
+- **It keeps projects apart.** Details of a project are marked with its git repository, so all its worktrees and clones count as one, or with the folder if it isn't in a repository. A new session gets your personal notes and its own project's, not those of other projects; search still finds them all.
 - **It doesn't forget to save.** After a turn of real work without a save, a short nudge tells the agent to save a project note when it thinks the task is done.
 - **`MEMORY.md` stays current.** When a day with notes is over, the next session merges it into `MEMORY.md` in the background.
 
@@ -52,9 +52,17 @@ default_tools_approval_mode = "approve"
 
 **`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
-**The nudge after a turn.** A turn that did real work and saved no project note goes on for one more step: the agent decides whether the task is done, and saves a note if it is. You see the nudge in the session, and it costs at least one more request to the model. If it isn't done yet, the next turn that does any work gets one more nudge; if you only answer "thanks, that's all", ask for a note yourself. The session must be started inside a git repository. Nothing else asks the agent to save: anything else you mention, such as a preference, is saved if the agent thinks of it, or if you ask. Real work is three tool calls or more, or a job given to a subagent; looking up your notes doesn't count. The nudge comes at most once a turn, and never in `claude -p` or `codex exec`, where a script reads the last message.
+**The nudge after a turn.** A turn that did real work and saved no project note goes on for one more step: the agent decides whether the task is done, and saves a note if it is. You see the nudge in the session, and it costs at least one more request to the model. If it isn't done yet, the next turn that does any work gets one more nudge; if you only answer "thanks, that's all", ask for a note yourself. Nothing else asks the agent to save: anything else you mention, such as a preference, is saved if the agent thinks of it, or if you ask. Real work is three tool calls or more, or a job given to a subagent; looking up your notes doesn't count. The nudge comes at most once a turn, and never in `claude -p` or `codex exec`, where a script reads the last message.
 
-**Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds a tag such as `project:memclaw` itself. The name comes from the repository's `origin` address or, without one, from its main folder, so two different repositories with the same name count as one project. Outside a git repository, and in notes saved before this existed, there is no tag: those notes show in every session. In `MEMORY.md`, each project gets one short line that points to its notes.
+**Projects.** When the agent saves, it says whether the note is about you or about the project. For a project, Memclaw adds the tag itself, from the folder the session was started in:
+
+| The session's folder | Tag |
+|---|---|
+| In a git repository with a remote (`origin`, or the only one) | Its owner and name: `project:emanuilo/memclaw` |
+| In a repository without a usable remote | The path of its main checkout: `project:~/Development/notes` |
+| Not in a repository | Its path: `project:~/Development`, `project:~/.claude` |
+
+A session gets the notes of exactly its own project: one in `~/Development` doesn't get those of the repositories or folders below it. If a repository gets its first remote, or a folder is moved or renamed, it becomes a new project: older notes are still found by search, and show again if you change their `project:` tag. Notes without a tag show in every session. In `MEMORY.md`, each project gets one short line that points to its notes.
 
 **Consolidation** runs `memclaw consolidate` on your existing plan: with your Claude login from Claude Code (or the Claude credential in `~/.memclaw/.env`), with your `codex` login from Codex (you need the `codex` command, not only the desktop app). API keys and API addresses in the tool's environment are ignored, since they may be a project's. The model gets the new notes and the current `MEMORY.md`, but no tools. Only Memclaw writes `MEMORY.md`, and a lock keeps the bot and the plugin from doing it at the same time. It runs at most once an hour; if `MEMORY.md` doesn't update, look in `~/.memclaw/.coding-tools/consolidation.log`.
 
@@ -66,7 +74,7 @@ default_tools_approval_mode = "approve"
 |------|--------------|
 | `memory_search` | Searches your notes and says which note each result comes from |
 | `memory_read` | Opens `MEMORY.md` or another Markdown note in the vault. Not `AGENTS.md`, `.env`, or anything else of Memclaw's own |
-| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name, and `project:` and the repository's name if it's about the project |
+| `memory_save` | Adds an entry to today's note, tagged `via:` and the tool's name, and `project:` with the repository or folder if it's about the project |
 
 It can't edit or delete notes, write `MEMORY.md`, or reach your reminders, photos, PDFs or chats. The tag is the name the tool gives itself: it helps you trace an entry, but doesn't prove where it came from.
 
@@ -108,14 +116,14 @@ If a desktop app can't find `memclaw`, use the full path that `which memclaw` pr
 
 ## Memclaw on a server
 
-If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. Notes saved this way have no project tag, because the server doesn't see your folder. The plugin works only with a vault on the same computer.
+If Memclaw runs [in Docker on a server](docker.md), let the tool start `memclaw mcp` there over SSH. Nothing new is exposed; whoever can log in over SSH and use Docker has access. Notes saved this way have no project tag, because the server doesn't see your folder; `-w /` keeps the container's own folder out of the tags. The plugin works only with a vault on the same computer.
 
 ```json
 {
   "mcpServers": {
     "memclaw": {
       "command": "ssh",
-      "args": ["you@your-server", "docker", "exec", "-i", "-u", "memclaw", "memclaw", "memclaw", "mcp"]
+      "args": ["you@your-server", "docker", "exec", "-i", "-w", "/", "-u", "memclaw", "memclaw", "memclaw", "mcp"]
     }
   }
 }

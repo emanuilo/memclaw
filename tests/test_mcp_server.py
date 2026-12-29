@@ -184,6 +184,7 @@ async def test_the_client_name_is_made_safe_for_a_tag(vault, client, tag):
 
 @pytest.mark.asyncio
 async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent_says(vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     repo = tmp_path / "Atlas"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.chdir(repo)
@@ -194,24 +195,29 @@ async def test_a_project_detail_is_marked_with_the_repository_not_what_the_agent
         assert "Run make first" in await _call(session, "memory_search", query="make")
 
     text = vault.config.daily_file().read_text()
-    assert "Run make first\n\nTags: a, project:atlas, via:claude-code\n" in text
+    assert "Run make first\n\nTags: a, project:~/Atlas, via:claude-code\n" in text
     assert "Prefers tea\n\nTags: via:claude-code\n" in text
 
 
 @pytest.mark.asyncio
-async def test_a_repository_created_during_the_session_counts(vault, tmp_path, monkeypatch):
+async def test_the_project_is_the_sessions_folder_as_it_is_now(vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     folder = tmp_path / "atlas"
     folder.mkdir()
     monkeypatch.chdir(folder)
     async with _connect(vault) as session:
+        await _call(session, "memory_save", about="project", content="No repository yet")
         subprocess.run(["git", "init", "-q"], check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:user/atlas.git"], check=True)
         await _call(session, "memory_save", about="project", content="Run make first")
         shutil.rmtree(folder)
     async with _connect(vault) as session:  # it also starts in a removed folder
         await _call(session, "memory_save", about="project", content="No folder")
 
     text = vault.config.daily_file().read_text()
-    assert "Tags: project:atlas, via:claude-code\n" in text and "Tags: via:claude-code\n" in text
+    tags = [line for line in text.splitlines() if line.startswith("Tags: ")]
+    assert tags == [
+        "Tags: project:~/atlas, via:claude-code", "Tags: project:user/atlas, via:claude-code", "Tags: via:claude-code"]
 
 
 @pytest.mark.asyncio

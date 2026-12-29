@@ -1,4 +1,4 @@
-"""Tests for project_name: worktrees and clones of a repository are one project."""
+"""Tests for project_name: a repository with all its worktrees and clones, or a folder."""
 from __future__ import annotations
 
 import subprocess
@@ -6,12 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from memclaw.memory import entry_project, project_name
+from memclaw.memory import entry_project, project_name, with_project
 
 
 def _git(folder: Path, *arguments: str) -> None:
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
     subprocess.run(["git", "-C", str(folder), *identity, *arguments], check=True, capture_output=True)
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path: Path, monkeypatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
 
 
 @pytest.fixture
@@ -23,23 +29,51 @@ def repo(tmp_path: Path) -> Path:
     return folder
 
 
-def test_a_worktree_and_a_subfolder_count_as_the_repository(repo, tmp_path):
+def test_a_worktree_and_a_subfolder_count_as_the_main_checkout(repo, tmp_path):
     worktree = tmp_path / "some-branch"
     _git(repo, "worktree", "add", str(worktree))
     (worktree / "src").mkdir()
-    assert project_name(repo) == project_name(worktree) == project_name(worktree / "src") == "atlas-app"
+    assert project_name(repo) == project_name(worktree) == project_name(worktree / "src") == "~/Atlas App"
 
 
 @pytest.mark.parametrize("origin", [
-    "https://github.com/user/Atlas.git", "https://github.com/user/atlas/", "git@github.com:user/atlas.git",
-    "git@host:atlas", "/srv/git/atlas.git",
+    "https://github.com/User/Atlas.git", "https://x:secret@github.com/user/atlas/", "git@github.com:user/atlas.git",
+    "ssh://git@host:7999/user/atlas.git", "work:user/atlas", "git@host:/user/atlas.git",
 ])
-def test_a_clone_in_another_folder_is_named_after_its_origin(repo, origin):
+def test_a_repository_is_named_after_its_remotes_owner_and_name(repo, tmp_path, origin):
     _git(repo, "remote", "add", "origin", origin)
-    assert project_name(repo) == "atlas"
+    _git(repo, "worktree", "add", str(tmp_path / "branch"))
+    assert project_name(repo) == project_name(tmp_path / "branch") == "user/atlas"
 
 
-@pytest.mark.parametrize("bare, name", [("atlas.git", "atlas"), ("atlas/.bare", "atlas")])
+def test_repositories_of_the_same_name_are_told_apart(repo):
+    _git(repo, "remote", "add", "origin", "https://gitlab.com/work/backend/api.git")
+    assert project_name(repo) == "work/backend/api"
+    _git(repo, "remote", "set-url", "origin", "https://gitlab.com/work/frontend/api.git")
+    assert project_name(repo) == "work/frontend/api"
+
+
+@pytest.mark.parametrize("origin", ["git@host:atlas", "git@host:~/atlas.git", "../atlas", "/missing/atlas.git", "file:///srv/atlas"])
+def test_a_remote_without_an_owner_leaves_the_folder(repo, origin):
+    _git(repo, "remote", "add", "origin", origin)
+    assert project_name(repo) == "~/Atlas App"
+
+
+def test_the_only_remote_may_have_another_name(repo):
+    _git(repo, "remote", "add", "github", "git@github.com:user/atlas.git")
+    assert project_name(repo) == "user/atlas"
+    _git(repo, "remote", "add", "fork", "git@github.com:other/atlas.git")
+    assert project_name(repo) == "~/Atlas App"
+
+
+def test_a_clone_of_a_local_repository_is_the_same_project(repo, tmp_path):
+    _git(tmp_path, "clone", str(repo), "copy")
+    assert project_name(tmp_path / "copy") == "~/Atlas App"
+    _git(repo, "remote", "add", "origin", "git@github.com:user/atlas.git")
+    assert project_name(tmp_path / "copy") == "user/atlas"
+
+
+@pytest.mark.parametrize("bare, name", [("atlas.git", "~/atlas.git"), ("atlas/.bare", "~/atlas")])
 def test_a_worktree_of_a_bare_repository(repo, tmp_path, bare, name):
     _git(tmp_path, "clone", "--bare", str(repo), str(tmp_path / bare))
     _git(tmp_path / bare, "remote", "remove", "origin")
@@ -47,14 +81,21 @@ def test_a_worktree_of_a_bare_repository(repo, tmp_path, bare, name):
     assert project_name(tmp_path / "branch") == name
 
 
-def test_no_project_outside_a_repository_or_without_git(tmp_path, monkeypatch):
-    assert project_name(tmp_path) is None
-    assert project_name(tmp_path / "missing") is None
-    monkeypatch.setenv("PATH", "")
-    assert project_name(tmp_path) is None
+def test_any_other_folder_is_a_project_by_its_path(repo, tmp_path, monkeypatch):
+    (tmp_path / "work" / "Notes").mkdir(parents=True)
+    assert project_name(tmp_path / "work") == "~/work"
+    assert project_name(tmp_path / "work" / "Notes") == "~/work/Notes"
+    assert project_name(tmp_path) == "~"
+    assert project_name(Path("/")) is None
+    monkeypatch.setenv("HOME", "/elsewhere")
+    assert project_name(tmp_path) == str(tmp_path.resolve())
+    monkeypatch.setenv("PATH", "")  # without git
+    assert project_name(repo) == str(repo.resolve())
 
 
-def test_a_project_written_by_hand_is_matched_by_its_name():
-    long_name = "x" * 79 + "-app"
-    assert entry_project(f"Tags: project:{long_name}") == entry_project(f"Tags: project:{'x' * 79}")
-    assert entry_project("Launch moved\n\nTags: plan, project:Atlas App") == "atlas-app"
+def test_a_folders_path_stays_whole_in_the_tags_line(tmp_path):
+    folder = tmp_path / ("a, project:b\n" + "x" * 200)
+    folder.mkdir()
+    tags = ", ".join(with_project(["plan"], project_name(folder)) + ["via:codex"])
+    assert "\n" not in tags
+    assert entry_project(f"Launch moved\n\nTags: {tags}") == project_name(folder)

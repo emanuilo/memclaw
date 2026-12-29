@@ -29,6 +29,7 @@ CLAUDE_LIMIT = 10_000
 @pytest.fixture
 def vault(tmp_path: Path, monkeypatch) -> MemclawConfig:
     """The vault the hooks use; the user's own settings are out of reach."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("memclaw.config.ENV_FILE", tmp_path / "missing.env")
     monkeypatch.setenv("MEMCLAW_MEMORY_DIR", str(tmp_path / "vault"))
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
@@ -115,8 +116,8 @@ def test_too_many_recent_notes_keep_the_newest(vault, hook):
 def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_path):
     repo = tmp_path / "atlas"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    _note(vault, TODAY, "Prefers tea", "Atlas needs make\n\nTags: project:atlas, via:codex",
-          *(f"step {n} " + "x" * 500 + "\n\nTags: project:other, via:codex" for n in range(40)))
+    _note(vault, TODAY, "Prefers tea", "Atlas needs make\n\nTags: project:~/atlas, via:codex",
+          *(f"step {n} " + "x" * 500 + "\n\nTags: project:work/atlas, via:codex" for n in range(40)))
 
     in_atlas, elsewhere = hook("recent-notes", cwd=str(repo)), hook("recent-notes")
 
@@ -125,11 +126,23 @@ def test_other_projects_notes_are_left_out_and_take_no_space(vault, hook, tmp_pa
     assert "step" not in in_atlas + elsewhere and "Older entries" not in in_atlas + elsewhere
 
 
+def test_a_parent_folder_gets_its_own_notes_but_not_those_below(vault, hook, tmp_path):
+    work = tmp_path / "Work"
+    subprocess.run(["git", "init", "-q", str(work / "atlas")], check=True)
+    _note(vault, TODAY, "Prefers tea", "Sorted the folders\n\nTags: project:~/Work, via:codex",
+          "Atlas needs make\n\nTags: project:~/Work/atlas, via:codex")
+
+    parent, below = hook("recent-notes", cwd=str(work)), hook("recent-notes", cwd=str(work / "atlas"))
+
+    assert "Prefers tea" in parent and "Sorted the folders" in parent and "Atlas needs make" not in parent
+    assert "Prefers tea" in below and "Sorted the folders" not in below and "Atlas needs make" in below
+
+
 def test_the_projects_own_notes_dont_push_out_personal_ones(vault, hook, tmp_path):
     repo = tmp_path / "atlas"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     _note(vault, TODAY, "Prefers tea", *(
-        f"step {n} " + "x" * 1000 + "\n\nTags: project:atlas, via:codex" for n in range(20)))
+        f"step {n} " + "x" * 1000 + "\n\nTags: project:~/atlas, via:codex" for n in range(20)))
 
     text = hook("recent-notes", cwd=str(repo))
 
@@ -148,7 +161,7 @@ def test_claude_code_keeps_the_project_it_started_in(vault, hook, tmp_path, monk
     """`memclaw mcp` saves under that one, also after the session changes folder."""
     repo = tmp_path / "atlas"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    _note(vault, TODAY, "Atlas needs make\n\nTags: project:atlas, via:claude-code")
+    _note(vault, TODAY, "Atlas needs make\n\nTags: project:~/atlas, via:claude-code")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
     assert "Atlas needs make" in hook("recent-notes", cwd="/")
 
@@ -192,14 +205,13 @@ def test_a_session_id_cant_leave_the_folder(vault, hook):
 
 @pytest.fixture
 def turn(vault, tmp_path, monkeypatch):
-    """A session in a repository, with a transcript. Answers with what the tool gets when a turn ends."""
-    transcript, repo = tmp_path / "transcript.jsonl", tmp_path / "atlas"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    """A session with a transcript. Answers with what the tool gets when a turn ends."""
+    transcript = tmp_path / "transcript.jsonl"
     ids = itertools.count()
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
 
     def _run(event: str, tool: str = "claude-code", **fields) -> dict:
-        given = {"session_id": "s1", "cwd": str(repo), "transcript_path": str(transcript), **fields}
+        given = {"session_id": "s1", "transcript_path": str(transcript), **fields}
         ran = io.StringIO()
         monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
@@ -261,17 +273,14 @@ def test_after_a_nudges_save_a_short_turn_gets_none(turn):
     assert turn.run("turn-end") == {}
 
 
-def test_a_session_that_removed_its_own_worktree_is_still_nudged(turn, tmp_path):
-    turn.run("prompt", cwd=str(tmp_path / "removed"))
-    turn.work(5)
-    assert turn.run("turn-end", cwd=str(tmp_path / "removed"))
-
-
-def test_outside_a_project_there_is_no_nudge(turn):
-    """Its note would show in every later session."""
-    turn.run("prompt", cwd="/")
-    turn.work(5)
-    assert turn.run("turn-end", cwd="/") == {}
+def test_a_folder_without_git_or_a_removed_worktree_is_nudged_too(turn, tmp_path):
+    for folder in (tmp_path, tmp_path / "removed"):
+        turn.run("prompt", cwd=str(folder))
+        turn.work(2)
+        assert turn.run("turn-end", cwd=str(folder)) == {}
+        turn.work(3)
+        assert turn.run("turn-end", cwd=str(folder))
+        turn.run("saved")
 
 
 def test_work_another_hook_asked_for_counts_too(turn):

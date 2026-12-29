@@ -78,11 +78,14 @@ reference when there's more to read: "- Bekele (dog; also Izi, Beka) → \
 memory/2026-04-18.md".
 
 PROJECT NOTES — entries whose Tags line has "project:<name>" are working \
-notes of coding sessions in that project:
+notes of coding sessions in that project. The name is a repository's \
+"owner/name" or a folder's path: two names are two projects, even if they \
+end the same.
 - Give each such project exactly one short line in the profile: its name, \
 what it is, where it stands now, and references to the notes with the \
 details, at most the three latest. Update the line if there is one already; \
-older references may go.
+older references may go. A folder where only finished one-off tasks were \
+done gets no line.
 - Never copy their details: no progress steps, commands, file names, branches \
 or bugs, and no other lines for them. The one exception: a credential or \
 document gets its line in the INDEX.

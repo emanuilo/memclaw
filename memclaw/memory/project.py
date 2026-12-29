@@ -1,29 +1,48 @@
-"""The project an entry is about: the git repository the coding session worked
-in, kept as a tag on the entry.
+"""The project an entry is about: the git repository or the folder the coding
+session worked in, kept as a tag on the entry.
 
-Not the folder's name, because a worktree's folder is named after its branch.
-All worktrees and clones of a repository are the same project.
+- In a repository with a remote: its owner and name, such as
+  "emanuilo/memclaw", so all worktrees and clones are the same project.
+- In one without: the path of its main checkout.
+- In any other folder: the folder's path, such as "~/Development". Folders
+  below it are projects of their own.
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 _PROJECT_TAG = "project:"
 _GIT_TIMEOUT_S = 5
 
+# The short form of a remote's address, "git@host:owner/name.git". A slash
+# before the colon makes it a path.
+_SHORT_ADDRESS = re.compile(r"[^/:]+:(?!//)(.+)")
+# What would end a tag, or its line.
+_NOT_IN_A_TAG = re.compile(r"[,\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]")
+
 
 def project_name(folder: Path) -> str | None:
-    """The name of *folder*'s repository, safe for a tag: from its `origin`
-    address or, without one, from the main checkout's folder. None outside a
-    repository."""
-    git_dir = _git(folder, "rev-parse", "--git-common-dir")  # may be relative to the folder
+    """The project of a session in *folder*, safe for a tag. None in "/",
+    where apps without a folder start `memclaw mcp`."""
+    git_dir = _git_dir(folder)
     if not git_dir:
-        return None
-    origin = _git(folder, "config", "--get", "remote.origin.url")
-    return _tag_safe(_last_part(origin)) or _tag_safe(_repository_folder((folder / git_dir).resolve()))
+        return _path_name(folder)
+    address = _remote_address(folder)
+    if not _owner_and_name(address) and address.startswith("/"):
+        original = _git_dir(Path(address))
+        if original:  # a clone of a repository on this computer
+            git_dir, address = original, _remote_address(Path(address))
+    return _owner_and_name(address) or _path_name(_main_checkout(git_dir))
+
+
+def same_project(one: str, other: str) -> bool:
+    """A folder's path can come in another letter case."""
+    return one.casefold() == other.casefold()
 
 
 def entry_project(entry: str) -> str | None:
@@ -33,7 +52,7 @@ def entry_project(entry: str) -> str | None:
     if last_line.startswith("Tags: "):
         for tag in last_line.removeprefix("Tags: ").split(", "):
             if tag.startswith(_PROJECT_TAG):
-                return _tag_safe(tag.removeprefix(_PROJECT_TAG))
+                return tag.removeprefix(_PROJECT_TAG).strip() or None
     return None
 
 
@@ -44,19 +63,53 @@ def with_project(tags: list[str], project: str | None) -> list[str]:
     return [*kept, _PROJECT_TAG + project] if project else kept
 
 
-def _repository_folder(git_dir: Path) -> str:
+def _remote_address(folder: Path) -> str:
+    """The address of `origin` or, without one, of the only remote."""
+    remotes = _git(folder, "remote").split()
+    if "origin" not in remotes and len(remotes) != 1:
+        return ""
+    remote = "origin" if "origin" in remotes else remotes[0]
+    return _git(folder, "config", "--get", f"remote.{remote}.url")
+
+
+def _owner_and_name(address: str) -> str | None:
+    """`owner/name` from "https://host/Owner/name.git" or "git@host:owner/name".
+    None for a path on this computer, and without an owner."""
+    short = _SHORT_ADDRESS.fullmatch(address)
+    if short:
+        path = short[1]
+    elif "://" in address and not address.startswith("file:"):
+        path = urlsplit(address).path
+    else:
+        return None
+    path = path.removeprefix("~/").strip("/").removesuffix(".git").lower()
+    return _tag_safe(path) if "/" in path else None
+
+
+def _main_checkout(git_dir: Path) -> Path:
+    git_dir = git_dir.resolve()
     # ".git" or ".bare" in the repository's folder; otherwise a bare
     # "name.git", or a submodule's ".git/modules/name".
-    return git_dir.parent.name if git_dir.name.startswith(".") else _last_part(str(git_dir))
+    return git_dir.parent if git_dir.name.startswith(".") else git_dir
 
 
-def _last_part(address: str) -> str:
-    """`memclaw` from "https://host/user/memclaw.git" or "git@host:memclaw"."""
-    return re.split(r"[/:\\]", address.rstrip("/"))[-1].removesuffix(".git")
+def _git_dir(folder: Path) -> Path | None:
+    """The one all worktrees share; None outside a repository."""
+    git_dir = _git(folder, "rev-parse", "--git-common-dir")  # may be relative to the folder
+    return folder / git_dir if git_dir else None
 
 
-def _tag_safe(name: str) -> str | None:
-    return re.sub(r"[^\w.]+", "-", name.lower())[:80].strip("-") or None
+def _path_name(folder: Path) -> str | None:
+    folder, home = folder.resolve(), Path.home().resolve()
+    if folder == Path(folder.anchor):
+        return None
+    if folder.is_relative_to(home):
+        folder = "~" / folder.relative_to(home)
+    return _tag_safe(str(folder))
+
+
+def _tag_safe(name: str) -> str:
+    return _NOT_IN_A_TAG.sub(lambda found: quote(found[0], errors="replace"), unicodedata.normalize("NFC", name))
 
 
 def _git(folder: Path, *arguments: str) -> str:
