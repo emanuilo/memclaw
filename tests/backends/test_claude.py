@@ -660,6 +660,20 @@ class TestConsolidationEffort:
         assert claude_settings.resolve_consolidation(cfg) == ("claude-sonnet-5-5", "high")
 
 
+class TestLinkSummarySettings:
+    @pytest.mark.parametrize("model, effort, expected", [
+        ("", "", ("claude-sonnet-5-6", "low")),
+        ("", "high", ("claude-sonnet-5-6", "high")),
+        ("", "lowest", ("claude-sonnet-5-6", "low")),  # a typo counts as unset
+        ("claude-haiku-4-5", "", ("claude-haiku-4-5", None)),  # takes no effort
+        ("claude-opus-5", "medium", ("claude-opus-5", "medium")),
+    ])
+    def test_model_and_effort(self, claude_config, model, effort, expected):
+        cfg = claude_config(oauth="x")
+        cfg.claude.link_summary_model, cfg.claude.link_summary_effort = model, effort
+        assert claude_settings.resolve_link_summary(cfg) == expected
+
+
 class TestStatusRows:
     def test_configured_values_are_shown(self, claude_config):
         cfg = claude_config(api_key="k")
@@ -668,6 +682,7 @@ class TestStatusRows:
         assert ClaudeAgentBackend.status_rows(cfg) == [
             ("Model", "claude-opus-5"), ("Effort", "max"),
             ("Consolidation", "claude-opus-5-5 (medium)"),
+            ("Link summaries", "claude-sonnet-5-6 (low)"),
         ]
 
     def test_defaults_are_shown_when_unset(self, claude_config):
@@ -675,6 +690,7 @@ class TestStatusRows:
         assert rows == [
             ("Model", "claude-sonnet-5-5"), ("Effort", "medium"),
             ("Consolidation", "claude-opus-5-5 (medium)"),
+            ("Link summaries", "claude-sonnet-5-6 (low)"),
         ]
 
 
@@ -733,6 +749,19 @@ class TestOptionsCarryModelAndEffort:
         options = sdk.call_args.kwargs["options"]
         assert (options.model, options.effort) == ("claude-sonnet-5-6", "low")
         assert options.tools == [] and not options.mcp_servers  # the page can't use any tool
+
+    @pytest.mark.asyncio
+    async def test_configured_link_summary_values_reach_the_sdk(self, claude_config):
+        cfg = claude_config(oauth="x")
+        cfg.claude.link_summary_model = "claude-opus-5"
+        cfg.claude.link_summary_effort = "high"
+        ctx_factory, _client = _mock_sdk_client("ok")
+        with patch(_SDK_CLIENT, side_effect=ctx_factory) as sdk:
+            await ClaudeAgentBackend(cfg).run_one_shot(
+                task="link_summary", system_prompt="s", user_message="u")
+        options = sdk.call_args.kwargs["options"]
+        assert (options.model, options.effort) == ("claude-opus-5", "high")
+        assert options.tools == []
 
     @pytest.mark.asyncio
     async def test_a_second_cancel_does_not_interrupt_stopping_the_cli(self, claude_config):

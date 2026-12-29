@@ -21,8 +21,8 @@ DEFAULT_CONSOLIDATION_EFFORT = "medium"
 
 # Link summaries: a few words about one page, while the user waits for the
 # reply, so they don't follow the chat model.
-LINK_SUMMARY_MODEL = "claude-sonnet-5-6"
-LINK_SUMMARY_EFFORT = "low"
+DEFAULT_LINK_SUMMARY_MODEL = "claude-sonnet-5-6"
+DEFAULT_LINK_SUMMARY_EFFORT = "low"
 
 # Used when CLAUDE_EFFORT is unset and the default model runs, and
 # preselected in the wizard for any model that supports effort at all.
@@ -68,23 +68,37 @@ def resolve_effort(config: "MemclawConfig") -> str | None:
 
 def resolve_consolidation(config: "MemclawConfig") -> tuple[str, str | None]:
     """(model, effort) for consolidation: CLAUDE_CONSOLIDATION_MODEL /
-    CLAUDE_CONSOLIDATION_EFFORT, else Opus 5.5 at medium. As in
-    `resolve_effort`, an unknown level counts as unset, and an unset level
-    means the default effort only on the default model (another model may
+    CLAUDE_CONSOLIDATION_EFFORT, else Opus 5.5 at medium."""
+    return _resolve_background(
+        config.claude.consolidation_model, config.claude.consolidation_effort,
+        DEFAULT_CONSOLIDATION_MODEL, DEFAULT_CONSOLIDATION_EFFORT)
+
+
+def resolve_link_summary(config: "MemclawConfig") -> tuple[str, str | None]:
+    """(model, effort) for link summaries: CLAUDE_LINK_SUMMARY_MODEL /
+    CLAUDE_LINK_SUMMARY_EFFORT, else Sonnet 5.6 at low."""
+    return _resolve_background(
+        config.claude.link_summary_model, config.claude.link_summary_effort,
+        DEFAULT_LINK_SUMMARY_MODEL, DEFAULT_LINK_SUMMARY_EFFORT)
+
+
+def _resolve_background(
+    model: str, effort: str, default_model: str, default_effort: str,
+) -> tuple[str, str | None]:
+    """As in `resolve_effort`, an unknown level counts as unset, and an unset
+    level means the default effort only on the default model (another model may
     not take an effort at all)."""
-    model = (config.claude.consolidation_model or "").strip() or DEFAULT_CONSOLIDATION_MODEL
-    effort = (config.claude.consolidation_effort or "").strip().lower()
+    model = (model or "").strip() or default_model
+    effort = (effort or "").strip().lower()
     if effort in SDK_EFFORT_LEVELS:
         return model, effort
-    if model == DEFAULT_CONSOLIDATION_MODEL:
-        return model, DEFAULT_CONSOLIDATION_EFFORT
-    return model, None
+    return model, default_effort if model == default_model else None
 
 
 def resolve_one_shot(config: "MemclawConfig", task: OneShotTask) -> tuple[str, str | None]:
     """(model, effort) for a one-shot call."""
     if task == "link_summary":
-        return LINK_SUMMARY_MODEL, LINK_SUMMARY_EFFORT
+        return resolve_link_summary(config)
     return resolve_consolidation(config)
 
 

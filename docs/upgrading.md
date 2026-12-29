@@ -22,7 +22,7 @@ If `which -a` still prints more than one path, the old copy is still installed; 
 
 ## After 3.1
 
-**Link summaries** are written by your agent backend instead of OpenAI: the text of the pages you link to now goes to Anthropic or Cursor, and counts toward that plan or API key. There is nothing to set.
+**Link summaries** are written by your agent backend instead of OpenAI: the text of the pages you link to now goes to Anthropic or Cursor, and counts toward that plan or API key. With Claude they run on Sonnet 5.6 at low effort (`CLAUDE_LINK_SUMMARY_MODEL` / `CLAUDE_LINK_SUMMARY_EFFORT` to change it); with Cursor, on the chat model.
 
 **A custom agent backend's** `run_one_shot` now also gets `task`: `"consolidation"` or `"link_summary"`. Use it to pick a model. A `"link_summary"` message holds the text of a web page, so raise if you can't be sure the call has no tools; the link then has no summary.
 

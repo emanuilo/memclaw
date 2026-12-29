@@ -21,6 +21,7 @@ from .settings import (
     fit_effort,
     resolve_consolidation,
     resolve_effort,
+    resolve_link_summary,
     resolve_model,
     resolve_one_shot,
 )
@@ -70,10 +71,12 @@ class ClaudeAgentBackend(ModelSelectionMixin):
     @classmethod
     def status_rows(cls, config: "MemclawConfig") -> list[tuple[str, str]]:
         consolidation_model, consolidation_effort = resolve_consolidation(config)
+        link_model, link_effort = resolve_link_summary(config)
         return [
             ("Model", resolve_model(config)),
             ("Effort", resolve_effort(config) or "default"),
             ("Consolidation", f"{consolidation_model} ({consolidation_effort or 'default'})"),
+            ("Link summaries", f"{link_model} ({link_effort or 'default'})"),
         ]
 
     @classmethod
