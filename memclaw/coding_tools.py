@@ -7,8 +7,10 @@ saving. A hook answers on stdout with text for the agent's context:
 - memory, recent-notes: when a session starts, MEMORY.md, and the notes that
   aren't in it yet with the rules for saving. Two hooks, because Claude Code
   takes 10,000 characters from each.
-- prompt: a reminder to save, after a few prompts without a save. `saved`,
-  run after each save, starts the count again.
+- turn-end: when a turn did real work and saved nothing, the agent goes on
+  once, to save what it learned. Many sessions are a single long turn.
+- prompt: a reminder to save, after a few prompts without a save: for short
+  turns. `saved`, run after each save, is how both know of one.
 
 The session start also consolidates finished days in the background, with
 `memclaw consolidate`: MEMORY.md must keep up when no bot runs.
@@ -33,7 +35,13 @@ from typing import NamedTuple
 
 from loguru import logger
 
-from .config import MemclawConfig, claude_code_folder, own_environment, reload_env_file
+from .config import (
+    MemclawConfig,
+    claude_code_folder,
+    claude_code_runs_in_a_script,
+    own_environment,
+    reload_env_file,
+)
 from .instructions import NEVER_SAVE, SAVED_ABOUT, WORTH_SAVING
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
@@ -44,6 +52,18 @@ _MAX_CONTEXT_CHARS = 9_500
 _MAX_ENTRY_CHARS = 2_000
 
 _PROMPTS_BEFORE_REMINDER = 2
+
+# From this many tool calls on, a turn did work worth a reminder: fewer is a
+# question answered, or a look at how something is going. An agent that puts
+# several commands in one call needs fewer to change something.
+_TOOL_CALLS_OF_WORK = 5
+_TOOL_CALLS_OF_A_CHANGE = 3
+
+# A tool call in the transcript of Claude Code or of Codex. Quotes inside the
+# transcript's texts are escaped, so a text can't look like one.
+_TOOL_CALL = re.compile(rb'"type":\s*"(?:tool_use|function_call|custom_tool_call|local_shell_call)"')
+_CHANGE = re.compile(
+    rb'"name":\s*"(?:Edit|Write|NotebookEdit)"|\*\*\* Begin Patch|\bgit (?:-\S+ \S+ )*commit\b')
 
 # Between two background consolidations: a failing one isn't retried with
 # every new session.
@@ -75,12 +95,22 @@ long-term memory. If the user told you, or you found out, {WORTH_SAVING}, \
 save it with memory_save. Otherwise ignore this, and don't mention it.
 """
 
+# The user has the agent's answer already, and sees this text.
+_TURN_REMINDER = f"""\
+Memclaw: this turn did real work and saved nothing to the user's long-term \
+memory. If you learned {WORTH_SAVING}, save it now with memory_save: briefly, \
+each entry clear on its own. {NEVER_SAVE} Then end with one short line, without \
+repeating your answer.
+"""
+
 
 class _Session(NamedTuple):
     """The coding session a hook runs for."""
     tool: str
     id: str
     folder: Path
+    transcript: Path | None
+    continued: bool  # a hook already made the agent go on after this turn
 
 
 def main() -> None:
@@ -102,7 +132,7 @@ def main() -> None:
         logger.exception("The Memclaw hook {a} failed: {exc}", a=sys.argv[1:], exc=exc)
         sys.exit(1)
     if text:
-        json.dump(_answer(event, text), sys.stdout)
+        json.dump(_answer(event, tool, text), sys.stdout)
 
 
 def _memclaw() -> str:
@@ -117,10 +147,18 @@ def _session(tool: str, hook_input: str) -> _Session:
     session_id = re.sub(r"[^\w-]", "", str(fields.get("session_id", "")))[:80]
     # The folder `memclaw mcp` was started in, so both name the same project.
     folder = (claude_code_folder() if tool == "claude-code" else None) or fields.get("cwd")
-    return _Session(tool, session_id, Path(folder or "."))
+    transcript = fields.get("transcript_path")
+    return _Session(
+        tool, session_id, Path(folder or "."),
+        Path(transcript) if transcript else None, bool(fields.get("stop_hook_active")),
+    )
 
 
-def _answer(event: str, text: str) -> dict:
+def _answer(event: str, tool: str, text: str) -> dict:
+    if event == "turn-end" and tool == "codex":
+        return {"decision": "block", "reason": text}  # Codex's way to go on
+    if event == "turn-end":
+        return {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": text}}
     name = "UserPromptSubmit" if event == "prompt" else "SessionStart"
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
 
@@ -221,10 +259,11 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
         )
 
 
-# ── The reminder to save ─────────────────────────────────────────────
+# ── The reminders to save ─────────────────────────────────────────────
 
 
 def _prompt(config: MemclawConfig, session: _Session) -> str:
+    _start_turn(config, session)
     counter = _prompt_counter(config, session.id)
     with open(counter, "a") as marks:  # one per prompt
         marks.write(".")
@@ -236,7 +275,58 @@ def _prompt(config: MemclawConfig, session: _Session) -> str:
 
 def _saved(config: MemclawConfig, session: _Session) -> str:
     _prompt_counter(config, session.id).unlink(missing_ok=True)
+    _turn_start(config, session.id).unlink(missing_ok=True)
     return ""
+
+
+def _turn_end(config: MemclawConfig, session: _Session) -> str:
+    """The reminder after a turn of work without a save. It can't loop: the
+    turn it makes the agent add is never followed by another."""
+    remind = (
+        not session.continued
+        and _did_work(config, session)
+        and not _runs_in_a_script(session)
+    )
+    # The next turn may start without a prompt, when a background task ends.
+    _start_turn(config, session)
+    if not remind:
+        return ""
+    _prompt_counter(config, session.id).unlink(missing_ok=True)
+    return _TURN_REMINDER
+
+
+def _start_turn(config: MemclawConfig, session: _Session) -> None:
+    """Remember how long the transcript is now: the turn is what follows."""
+    if session.transcript:
+        size = session.transcript.stat().st_size if session.transcript.exists() else 0
+        _turn_start(config, session.id).write_text(str(size))
+
+
+def _did_work(config: MemclawConfig, session: _Session) -> bool:
+    """Whether the turn that ends did work and saved none of it: a save
+    removes the turn's start."""
+    start = _turn_start(config, session.id)
+    if not (start.exists() and session.transcript and session.transcript.exists()):
+        return False
+    with open(session.transcript, "rb") as transcript:
+        transcript.seek(int(start.read_text()))
+        calls = [line for line in transcript if _TOOL_CALL.search(line)]
+    changed = any(_CHANGE.search(line) for line in calls)
+    return len(calls) >= (_TOOL_CALLS_OF_A_CHANGE if changed else _TOOL_CALLS_OF_WORK)
+
+
+def _runs_in_a_script(session: _Session) -> bool:
+    """Whether a program started the tool (`claude -p`, `codex exec`): it reads
+    the agent's last message, which must stay the answer."""
+    if session.tool == "claude-code":
+        return claude_code_runs_in_a_script()
+    with open(session.transcript or os.devnull, "rb") as transcript:
+        first = json.loads(transcript.readline() or "{}")
+    return first.get("payload", {}).get("source") == "exec"
+
+
+def _turn_start(config: MemclawConfig, session_id: str) -> Path:
+    return _state_dir(config) / f"turn-{session_id}"
 
 
 def _prompt_counter(config: MemclawConfig, session_id: str) -> Path:
@@ -244,9 +334,10 @@ def _prompt_counter(config: MemclawConfig, session_id: str) -> Path:
 
 
 def _forget_old_sessions(config: MemclawConfig) -> None:
-    for counter in _state_dir(config).glob("prompts-*"):
-        if time.time() - counter.stat().st_mtime > _SESSION_FILES_KEPT_S:
-            counter.unlink(missing_ok=True)
+    for pattern in ("prompts-*", "turn-*"):
+        for file in _state_dir(config).glob(pattern):
+            if time.time() - file.stat().st_mtime > _SESSION_FILES_KEPT_S:
+                file.unlink(missing_ok=True)
 
 
 def _state_dir(config: MemclawConfig) -> Path:
@@ -260,6 +351,7 @@ _EVENTS: dict[str, Callable[[MemclawConfig, _Session], str]] = {
     "recent-notes": _recent_notes,
     "prompt": _prompt,
     "saved": _saved,
+    "turn-end": _turn_end,
 }
 
 

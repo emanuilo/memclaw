@@ -46,9 +46,9 @@ def started(monkeypatch) -> list[list[str]]:
 @pytest.fixture
 def hook(vault, started, monkeypatch, capsys):
     """Run a hook as a tool does; returns the text for the agent's context."""
-    def _run(event: str, tool: str = "claude-code", session: str = "s1", cwd: str = "/") -> str:
+    def _run(event: str, tool: str = "claude-code", session: str = "s1", cwd: str = "/", **fields) -> str:
         monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session, "cwd": cwd})))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session, "cwd": cwd, **fields})))
         coding_tools.main()
         out = capsys.readouterr().out
         if not out:
@@ -211,6 +211,115 @@ def test_a_session_id_cant_leave_the_folder(vault, hook):
     assert [p.name for p in (vault.memory_dir / ".coding-tools").iterdir()] == ["prompts-evil"]
 
 
+# ── The reminder after a turn ───────────────────────────────────────
+
+
+@pytest.fixture
+def turn(vault, tmp_path, monkeypatch):
+    """A session with a transcript. Answers with what the tool gets when a turn ends."""
+    transcript = tmp_path / "transcript.jsonl"
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+
+    def _run(event: str, tool: str = "claude-code", **fields) -> dict:
+        given = {"session_id": "s1", "transcript_path": str(transcript), **fields}
+        ran = io.StringIO()
+        monkeypatch.setattr(sys, "argv", ["/bin/memclaw-hook", event, tool])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
+        monkeypatch.setattr(sys, "stdout", ran)
+        coding_tools.main()
+        return json.loads(ran.getvalue() or "{}")
+
+    def _work(calls: int, kind: str = "tool_use", **call) -> None:
+        with open(transcript, "a") as lines:
+            for _ in range(calls):
+                lines.write(json.dumps({"message": {"content": [{"type": kind, "name": "Bash", **call}]}}) + "\n")
+    return SimpleNamespace(run=_run, work=_work, transcript=transcript)
+
+
+def test_a_turn_of_work_without_a_save_is_followed_by_one_reminder(turn):
+    turn.run("prompt")
+    turn.work(5)
+    answer = turn.run("turn-end")["hookSpecificOutput"]
+    assert answer["hookEventName"] == "Stop" and "save it now with memory_save" in answer["additionalContext"]
+
+    turn.work(9)
+    assert turn.run("turn-end", stop_hook_active=True) == {}
+    assert turn.run("turn-end") == {}
+
+
+def test_codex_goes_on_after_a_turn_of_work(turn):
+    turn.transcript.write_text(json.dumps({"type": "session_meta", "payload": {"source": "cli"}}) + "\n")
+    turn.run("prompt", "codex")
+    turn.work(3, "function_call")
+    turn.work(2, "custom_tool_call")
+    answer = turn.run("turn-end", "codex")
+    assert answer["decision"] == "block" and "memory_save" in answer["reason"]
+
+
+def test_a_short_turn_gets_no_reminder(turn):
+    turn.run("prompt")
+    turn.work(4)
+    turn.work(9, "tool_result")
+    turn.transcript.open("a").write(json.dumps({"text": '"type":"tool_use"' * 9}) + "\n")
+    assert turn.run("turn-end") == {}
+
+
+@pytest.mark.parametrize("call", [
+    {"name": "Edit"}, {"input": {"command": "./check && git -C shop commit -m 'Fix the coupon'"}},
+    {"name": "exec", "input": "*** Begin Patch\n*** Update File: cart.py"},
+])
+def test_a_change_is_work_in_fewer_calls(turn, call):
+    turn.run("prompt")
+    turn.work(2, **call)
+    assert turn.run("turn-end") == {}
+    turn.run("prompt")
+    turn.work(2)
+    turn.work(1, **call)
+    assert turn.run("turn-end")
+
+
+def test_a_turn_that_saved_gets_no_reminder(turn):
+    turn.run("prompt")
+    turn.work(5)
+    turn.run("saved")
+    turn.work(9)
+    assert turn.run("turn-end") == {}
+
+
+def test_only_the_turns_own_work_counts(turn):
+    turn.work(9)
+    turn.run("prompt")
+    turn.work(1)
+    assert turn.run("turn-end") == {}
+    turn.work(5)  # woken by a background task: no prompt
+    assert turn.run("turn-end")
+
+
+def test_the_next_prompt_doesnt_repeat_the_turns_reminder(turn):
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end")
+    assert turn.run("prompt") == {}
+
+
+def test_a_script_gets_the_agents_answer_last(turn, monkeypatch):
+    turn.transcript.write_text(json.dumps({"type": "session_meta", "payload": {"source": "exec"}}) + "\n")
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end", "codex") == {}
+
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
+    turn.run("prompt")
+    turn.work(5)
+    assert turn.run("turn-end") == {}
+
+
+@pytest.mark.parametrize("path", [None, "/missing.jsonl"])
+def test_without_a_transcript_the_turn_just_ends(turn, path):
+    turn.run("prompt", transcript_path=path)
+    assert turn.run("turn-end", transcript_path=path) == {}
+
+
 # ── The command and the plugin ──────────────────────────────────────
 
 
@@ -242,7 +351,7 @@ def test_the_plugin_runs_hooks_that_exist(tool, name):
     commands = re.findall(r"memclaw-hook ([\w-]+) ([\w-]+)", (plugin / manifest["hooks"]).read_text())
     assert commands and all(t == tool for _, t in commands)
     events = {event for event, _ in commands}
-    assert events == {"memory", "recent-notes", "prompt", "saved"} == set(coding_tools._EVENTS)
+    assert events == {"memory", "recent-notes", "prompt", "saved", "turn-end"} == set(coding_tools._EVENTS)
 
 
 def test_notes_saved_by_memclaw_are_shown_entry_by_entry(vault, hook):

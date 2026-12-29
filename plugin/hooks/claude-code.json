@@ -39,6 +39,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook turn-end claude-code",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

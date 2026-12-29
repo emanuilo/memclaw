@@ -41,6 +41,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memclaw-hook turn-end codex",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
