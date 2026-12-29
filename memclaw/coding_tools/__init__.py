@@ -164,7 +164,7 @@ def _overview(config: MemclawConfig) -> str:
 def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     """The newest entries not in MEMORY.md yet: those about the user or the
     session's project."""
-    from ..memory import entry_project, project_name, same_project, split_entries
+    from ..memory import entry_project, project_name, split_entries
 
     project = project_name(session.folder)
     entries: list[tuple[str, bool]] = []  # newest first; whether it's about the user
@@ -172,7 +172,7 @@ def _recent_notes(config: MemclawConfig, session: _Session) -> str:
     for path in reversed(_waiting_notes(config)):
         for entry in reversed(split_entries(path.read_text(errors="replace"))):
             about = entry_project(entry)
-            if about and not (project and same_project(about, project)):
+            if about not in (None, project):
                 continue
             text = f"[memory/{path.name}]\n{entry}"
             if len(text) > _MAX_ENTRY_CHARS:
@@ -268,6 +268,7 @@ def _turn_end(config: MemclawConfig, session: _Session) -> str:
     nudge = (
         (worked or (turn.unsaved and calls > 0))
         and not _runs_in_a_script(session, transcript)
+        and session.folder != Path("/")  # no project: every session would get the note
     )
     # The next turn may start without a prompt, when a background task ends.
     unsaved = worked if nudge else turn.unsaved

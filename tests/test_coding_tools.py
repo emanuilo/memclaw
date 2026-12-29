@@ -283,6 +283,13 @@ def test_a_folder_without_git_or_a_removed_worktree_is_nudged_too(turn, tmp_path
         turn.run("saved")
 
 
+def test_there_is_no_nudge_without_a_folder(turn):
+    """Its note would show in every later session."""
+    turn.run("prompt", cwd="/")
+    turn.work(5)
+    assert turn.run("turn-end", cwd="/") == {}
+
+
 def test_work_another_hook_asked_for_counts_too(turn):
     turn.run("prompt")
     turn.work(2)

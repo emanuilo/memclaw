@@ -6,8 +6,8 @@ Public:
 - `MemoryStore` (notes.py): writes and lists the Markdown notes, the daily
   files under memory/ that are the complete record. `split_entries`
   takes one apart.
-- `project_name`, `with_project`, `entry_project`, `same_project` (project.py):
-  the project a folder belongs to, and the tag that marks an entry with it.
+- `project_name`, `with_project`, `entry_project` (project.py): the project a
+  folder belongs to, and the tag that marks an entry with it.
 - `MemoryIndex` (index.py): the SQLite index of the notes (chunks,
   embeddings, FTS5) and of saved images. The only SQLite user here;
   chunking.py splits the notes for it.
@@ -28,7 +28,7 @@ from .consolidation import Consolidator, consolidated_through
 from .index import MemoryIndex
 from .media import PdfMeta, StoredMedia
 from .notes import CLIENT_TAG, MemoryStore, split_entries
-from .project import entry_project, project_name, same_project, with_project
+from .project import entry_project, project_name, with_project
 from .search import HybridSearch, SearchResult
 from .vault import MemoryVault
 
@@ -45,7 +45,6 @@ __all__ = [
     "consolidated_through",
     "entry_project",
     "project_name",
-    "same_project",
     "split_entries",
     "with_project",
 ]
