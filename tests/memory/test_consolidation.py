@@ -20,6 +20,7 @@ from loguru import logger
 from memclaw.config import ClaudeSettings, MemclawConfig, OpenAISettings
 from memclaw.memory import Consolidator, MemoryIndex, MemoryStore
 from memclaw.memory.consolidation import _CONSOLIDATION_BUDGET_CHARS as BUDGET
+from memclaw.memory.consolidation import BOT_MEMORY_CHARS, PLUGIN_MEMORY_CHARS
 from memclaw.memory.lock import file_lock
 
 # The smallest reply that is a MEMORY.md (the prompt's required headings).
@@ -399,6 +400,87 @@ class TestWriting:
         _daily(cfg, date(2025, 3, 1), "note")
         assert await consolidator.consolidate()
         assert json.loads((cfg.memory_dir / "meta.json").read_text()) == {"consolidated_through": "2025-03-01"}
+
+
+# ────────────────────────────────────────────────────────────────────
+# The size limit
+# ────────────────────────────────────────────────────────────────────
+
+def _memory_of(length: int) -> str:
+    return VALID + "x" * (length - len(VALID))
+
+
+class TestSizeLimit:
+    @pytest.fixture
+    def replies(self, cfg, fake_backend, monkeypatch):
+        """Set the backend's replies, one per call (an exception is raised),
+        for a vault with one finished day."""
+        _daily(cfg, date(2025, 3, 1), "the daily note")
+
+        def _set(*texts: str | Exception) -> None:
+            mock = AsyncMock(side_effect=texts)
+            monkeypatch.setattr(fake_backend, "run_one_shot", mock)
+            fake_backend.mock = mock
+        return _set
+
+    @pytest.fixture(params=["bot", "plugin"])
+    def limit(self, request, cfg) -> int:
+        if request.param == "bot":
+            return BOT_MEMORY_CHARS
+        cfg.coding_tools_dir.mkdir()
+        return PLUGIN_MEMORY_CHARS
+
+    @pytest.mark.asyncio
+    async def test_one_that_fits_is_written_at_once(self, cfg, fake_backend, consolidator, replies, limit):
+        replies(_memory_of(limit))
+        assert await consolidator.consolidate(force=True)
+        [call] = fake_backend.mock.await_args_list
+        assert f"At most {limit:,} characters" in call.kwargs["system_prompt"]
+        assert cfg.memory_file.read_text() == _memory_of(limit) + "\n"
+
+    @pytest.mark.asyncio
+    async def test_one_too_long_is_sent_back_until_it_fits(self, cfg, fake_backend, consolidator, replies, limit):
+        replies(_memory_of(limit + 1500), _memory_of(limit + 1), _memory_of(limit - 10))
+        assert await consolidator.consolidate(force=True)
+        first, second, third = (call.kwargs["user_message"] for call in fake_backend.mock.await_args_list)
+        assert "the daily note" in first and "the daily note" not in second
+        assert f"it is {limit + 1500:,} characters and the limit is {limit:,}: 1,500 too many" in second
+        assert second.endswith(_memory_of(limit + 1500))
+        assert f"it is {limit + 1:,} characters" in third and third.endswith(_memory_of(limit + 1))
+        assert cfg.memory_file.read_text() == _memory_of(limit - 10) + "\n"
+        assert len(list((cfg.memory_dir / ".history").glob("MEMORY-*.md"))) == 1
+
+    @pytest.mark.asyncio
+    async def test_after_five_retries_the_last_version_is_accepted(
+        self, cfg, fake_backend, consolidator, replies, limit, warnings_logged,
+    ):
+        sizes = [limit + extra for extra in (900, 800, 700, 600, 500, 650)]
+        replies(*map(_memory_of, sizes))
+        assert await consolidator.consolidate(force=True)
+        assert fake_backend.mock.await_count == 6
+        assert cfg.memory_file.read_text() == _memory_of(sizes[-1]) + "\n"
+        assert _consolidated_through(cfg) == "2025-03-01"
+        assert f"The new MEMORY.md is {sizes[-1]} characters, the limit is {limit}" in warnings_logged
+
+    @pytest.mark.parametrize("failure", [RuntimeError("rate limited"), "API Error"], ids=["raised", "not-a-memory"])
+    @pytest.mark.asyncio
+    async def test_a_failed_retry_keeps_the_version_before_it(
+        self, cfg, fake_backend, consolidator, replies, limit, failure,
+    ):
+        replies(_memory_of(limit + 900), _memory_of(limit + 100), failure)
+        assert await consolidator.consolidate(force=True)
+        assert fake_backend.mock.await_count == 3
+        assert cfg.memory_file.read_text() == _memory_of(limit + 100) + "\n"
+        assert _consolidated_through(cfg) == "2025-03-01"
+
+    @pytest.mark.asyncio
+    async def test_a_day_sent_in_parts_is_shortened_once_at_the_end(self, cfg, fake_backend, consolidator, replies):
+        _daily(cfg, date(2025, 3, 1), "y" * (BUDGET + 20000))
+        too_long = _memory_of(BOT_MEMORY_CHARS + 1)
+        replies(too_long, too_long, VALID)
+        assert await consolidator.consolidate(force=True)
+        second, third = (call.kwargs["user_message"] for call in fake_backend.mock.await_args_list[1:])
+        assert "yyy" in second and "yyy" not in third
 
 
 # ────────────────────────────────────────────────────────────────────

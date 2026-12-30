@@ -50,7 +50,7 @@ default_tools_approval_mode = "approve"
 
 ## How it works
 
-**`MEMORY.md` in context.** It aims for about 6,000 characters. Claude Code takes at most 10,000 from a hook, so a longer file is cut there and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
+**`MEMORY.md` in context.** Claude Code takes at most 10,000 characters from a hook, so in a vault that the plugin uses, consolidation keeps `MEMORY.md` within 9,000, also when the bot shares the vault (on its own, the bot has room for 19,000). If a file is still too long, it is cut and the agent is told to open the rest. The recent notes have the same limit, newest first; your personal notes get half of it before the project's.
 
 **The request to save.** One line asks the agent to save each finished piece of work, and each lasting preference, decision or fact it learns about you. It comes when a session starts, is resumed or is forked, and after `/clear` and compaction; also in `claude -p` and `codex exec`, whose answer may then mention the save. Whether to save is the agent's decision.
 

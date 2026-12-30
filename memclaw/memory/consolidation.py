@@ -1,7 +1,7 @@
 """MEMORY.md consolidation: distill the finished days' notes into MEMORY.md.
 
 `Consolidator` is the only code that writes MEMORY.md. It owns the prompt,
-how much daily text one call gets, the dated copies in `.history/`, the
+how much daily text one call gets, how long MEMORY.md may be, the dated copies in `.history/`, the
 `meta.json` marker of what's done, and the background schedule (after a
 reply, at most one at a time, an hour's pause after a failure).
 
@@ -38,6 +38,17 @@ _HISTORY_KEEP = 60
 
 # Daily-file text sent to one consolidation call (~20k tokens).
 _CONSOLIDATION_BUDGET_CHARS = 80000
+
+# The most characters MEMORY.md may have, so whoever loads it gets all of it,
+# with some room for lines added by hand. The bot's prompt cuts it at 20,000
+# (memclaw/instructions.py); the plugin's session-start hook has room for about
+# 9,150 (memclaw/coding_tools.py).
+BOT_MEMORY_CHARS = 19_000
+PLUGIN_MEMORY_CHARS = 9_000
+
+# How often a MEMORY.md over the limit is sent back to be shortened. After
+# that, the last version is accepted.
+_MAX_SHORTENINGS = 5
 
 # A reply wrapped in a ```markdown fence despite the instructions.
 _FENCED_RE = re.compile(r"^```[\w-]*\n(.*?)\n?```$", re.DOTALL)
@@ -104,7 +115,7 @@ MEMORY.md, with no note given to you that holds it, is kept as is.
 already references, and only ones that hold that detail. When a detail was \
 updated, point to the latest entry; when it's spread out, list each file.
 - References already in the current MEMORY.md stay unless the detail was \
-superseded.
+superseded or its line makes room for something more important.
 
 Leave out entirely: moments that have passed (one-off verification codes, \
 past events and deadlines, bookings for finished trips, superseded \
@@ -118,8 +129,8 @@ Accuracy:
 preference must never end up under someone else.
 - When entries conflict, the later one wins, and an explicit correction \
 ("ISPRAVKA", "correction", "actually") always overrides what it corrects.
-- A fact in the current MEMORY.md stays unless a newer entry updates it or \
-it has clearly expired.
+- A fact in the current MEMORY.md stays unless a newer entry updates it, \
+it has clearly expired, or it makes room for something more important.
 
 Format:
 - Markdown starting with "# Personal Memory"; profile sections (e.g. About, \
@@ -134,9 +145,24 @@ is written in, or English if it is empty; keep names, places and quotes as \
 written.
 - Fold any loose "## HH:MM - Note" entries in the current MEMORY.md into \
 the profile or the index.
-- Aim for about 6,000 characters in total.
+- At most {limit} characters in total, counting everything. If there is \
+more to say than fits, decide yourself what is least important, and shorten \
+it or leave it out.
 - Output only the MEMORY.md content: no preamble, no code fences.
 """
+
+# Instead of the daily files, which are merged in by then.
+_SHORTEN_MESSAGE = """\
+Today's date: {today}
+
+The daily files are already merged into the MEMORY.md below, but it is \
+{length} characters and the limit is {limit}: {over} too many. Write the \
+complete MEMORY.md again, within the limit. Decide yourself what is least \
+important, and shorten it or leave it out.
+
+## Current MEMORY.md
+
+{memory}"""
 
 
 def _in_parts(daily_text: str, size: int) -> list[str]:
@@ -186,6 +212,13 @@ def _check_memory_text(text: str) -> None:
         t=_MEMORY_TITLE, p=preview,
     )
     raise RuntimeError(f"Consolidation reply is not a MEMORY.md: {preview!r}")
+
+
+def _memory_limit(config: MemclawConfig) -> int:
+    """The most characters this vault's MEMORY.md may have. A vault that
+    coding tools start sessions with has their folder in it; if the bot uses
+    the same vault, the lower limit suits both."""
+    return PLUGIN_MEMORY_CHARS if config.coding_tools_dir.is_dir() else BOT_MEMORY_CHARS
 
 
 def consolidated_through(config: MemclawConfig) -> date | None:
@@ -291,13 +324,43 @@ class Consolidator:
         return True
 
     async def _merged(self, daily_texts: list[str], memory: str) -> str:
-        """*memory* with the daily texts merged in, one after the other."""
+        """*memory* with the daily texts merged in, one after the other, then
+        shortened to this vault's limit."""
+        limit = _memory_limit(self.config)
         for daily_text in daily_texts:
-            memory = _strip_fence(await self._backend.run_one_shot(
-                system_prompt=_CONSOLIDATION_PROMPT,
-                user_message=self._message(date.today(), daily_text, memory),
-            ))
-            _check_memory_text(memory)  # the next text builds on it
+            memory = await self._rewritten(self._message(date.today(), daily_text, memory), limit)
+        return await self._shortened(memory, limit)
+
+    async def _shortened(self, memory: str, limit: int) -> str:
+        """*memory*, sent back to the model until it is within *limit*, at
+        most `_MAX_SHORTENINGS` times. The last version counts, even if it is
+        still too long: a long MEMORY.md is better than an outdated one."""
+        for attempt in range(1, _MAX_SHORTENINGS + 1):
+            if len(memory) <= limit:
+                break
+            logger.info(
+                "MEMORY.md is {n} characters, the limit is {m}: asking for a shorter one ({a}/{max})",
+                n=len(memory), m=limit, a=attempt, max=_MAX_SHORTENINGS,
+            )
+            message = _SHORTEN_MESSAGE.format(
+                today=date.today().isoformat(), memory=memory,
+                length=f"{len(memory):,}", limit=f"{limit:,}", over=f"{len(memory) - limit:,}",
+            )
+            try:
+                memory = await self._rewritten(message, limit)
+            except Exception as exc:  # the days are merged in: don't lose that
+                logger.exception("Shortening MEMORY.md failed, keeping the last version: {exc}", exc=exc)
+                break
+        log = logger.info if len(memory) <= limit else logger.warning
+        log("The new MEMORY.md is {n} characters, the limit is {m}", n=len(memory), m=limit)
+        return memory
+
+    async def _rewritten(self, message: str, limit: int) -> str:
+        """The MEMORY.md the model answers *message* with."""
+        memory = _strip_fence(await self._backend.run_one_shot(
+            system_prompt=_CONSOLIDATION_PROMPT.format(limit=f"{limit:,}"), user_message=message,
+        ))
+        _check_memory_text(memory)
         return memory
 
     def schedule(self) -> None:

@@ -249,6 +249,12 @@ class MemclawConfig(Settings):
     def agent_file(self) -> Path:
         return self.memory_dir / "AGENTS.md"
 
+    @property
+    def coding_tools_dir(self) -> Path:
+        """What the plugin's hooks keep in the vault. It exists only in a vault
+        that coding tools start sessions with."""
+        return self.memory_dir / ".coding-tools"
+
     def daily_file(self, dt: date | None = None) -> Path:
         dt = dt or date.today()
         return self.memory_subdir / f"{dt.isoformat()}.md"

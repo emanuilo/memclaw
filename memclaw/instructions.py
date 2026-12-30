@@ -106,8 +106,8 @@ finds anything else.
 {permanent_memory}
 """
 
-# Consolidation aims for ~6,000 characters of MEMORY.md;
-# this cap only guards against a runaway file.
+# Consolidation keeps MEMORY.md below this (BOT_MEMORY_CHARS in
+# memclaw/memory/consolidation.py); the cap only guards against a runaway file.
 _MEMORY_PROMPT_CHARS = 20000
 
 

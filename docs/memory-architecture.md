@@ -81,7 +81,7 @@ Long-term memory is everything that survives between sessions. It lives on disk 
 ├── memclaw.db                 # SQLite: chunks, embeddings, FTS index, cache
 ├── meta.json                  # Consolidation tracking metadata
 ├── sessions.json              # Per-chat conversation session ids + hashes
-├── .coding-tools/             # The plugin's last consolidation log
+├── .coding-tools/             # The plugin's last consolidation log; marks a vault coding tools use
 └── memory/
     ├── 2025-03-01.md          # Daily log for March 1
     ├── 2025-03-02.md          # Daily log for March 2
@@ -139,16 +139,26 @@ Today's file is never consolidated: it is still being written to, and marking it
 
    A wrapping ```` ``` ```` fence in the reply is stripped, and every reference is checked: one to a note that doesn't exist is dropped, one whose note shares no word with the line is logged as unconfirmed (`memclaw/memory/refs.py`).
 4. Checks the reply is a MEMORY.md: it must start with `# Personal Memory` and have a `## Index` heading, as the prompt requires (it asks for the index even when there's nothing to index yet). Anything else (error text a backend returned instead of failing, such as "API Error: Connection refused" or Cursor's "I couldn't generate a response.", an empty or cut-off reply) is logged with a short preview and treated as a failed call: nothing is written, and the background run waits an hour.
-5. Saves a dated copy of the previous MEMORY.md in `.history/` (the last 60 are kept; the hidden directory isn't indexed or reachable by the file tools), then overwrites MEMORY.md with the result. Lines appended by hand while the backend was working are carried over below the result; if MEMORY.md was otherwise edited meanwhile, nothing is written and consolidation retries later.
-6. Records the date of the last file it included in `meta.json` so those files aren't processed again.
+5. Measures the result. If it is over the vault's limit (below), sends it back to the model with its length and the limit, and lets the model decide what is least important, at most five times. Then the last version is accepted, even if it is still too long. If one of these extra calls fails, the version before it is accepted.
+6. Saves a dated copy of the previous MEMORY.md in `.history/` (the last 60 are kept; the hidden directory isn't indexed or reachable by the file tools), then overwrites MEMORY.md with the result. Lines appended by hand while the backend was working are carried over below the result; if MEMORY.md was otherwise edited meanwhile, nothing is written and consolidation retries later.
+7. Records the date of the last file it included in `meta.json` so those files aren't processed again.
 
 All of this is `Consolidator` in `memclaw/memory/consolidation.py`, the only code that writes MEMORY.md. The agent creates it and calls `schedule()` after each reply; `memclaw consolidate` creates one through `MemoryVault` with the configured backend, without starting the agent, and calls `consolidate(force=True, since=...)`.
 
-The result aims for about 6,000 characters, with absolute dates, in the language MEMORY.md already uses (English when it starts empty).
+The result has absolute dates and is in the language MEMORY.md already uses (English when it starts empty).
+
+**The limit** depends on who loads MEMORY.md, and is in the prompt too:
+
+| Vault | Limit | Why |
+|---|---|---|
+| Used by the coding-tool plugin | 9,000 characters | Its session-start hook has room for about 9,150 |
+| Any other (the bot's) | 19,000 characters | The bot's system prompt cuts MEMORY.md at 20,000 |
+
+A vault is the plugin's once a coding tool has started a session with it: the hook then makes the `.coding-tools/` folder. If the bot and the plugin share a vault, the lower limit counts, whoever consolidates. If you stop using the plugin with a vault, delete that folder to get the higher limit back.
 
 ### Permanent Memory in the Prompt
 
-MEMORY.md goes into the session's system prompt in full (consolidation aims for ~6,000 characters; anything past 20,000 characters is cut with a note pointing the agent to `memory_search`). The system prompt tells the agent that `→ file` lines are references: when you need a detail — an exact value, a number, instructions — it opens the note with `file_read` and answers from it rather than from the summary. Secrets and document numbers therefore aren't sent with every message, only when asked for. Since the system prompt is cached, carrying the whole file costs little. When consolidation rewrites MEMORY.md mid-conversation, the new version reaches the session through the context block as described above.
+MEMORY.md goes into the session's system prompt in full (consolidation keeps it within the limit above; anything past 20,000 characters is cut with a note pointing the agent to `memory_search`). The system prompt tells the agent that `→ file` lines are references: when you need a detail — an exact value, a number, instructions — it opens the note with `file_read` and answers from it rather than from the summary. Secrets and document numbers therefore aren't sent with every message, only when asked for. Since the system prompt is cached, carrying the whole file costs little. When consolidation rewrites MEMORY.md mid-conversation, the new version reaches the session through the context block as described above.
 
 ---
 
