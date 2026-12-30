@@ -16,7 +16,7 @@ from memclaw.instructions import (
 )
 from memclaw.agent_file import ensure_agent_file
 from memclaw.defaults import default_agent_file
-from memclaw.memory.consolidation import BOT_MEMORY_CHARS
+from memclaw.memory.vault_state import BOT_MEMORY_CHARS
 
 DATA = Path(__file__).parent / "fixtures"
 MARKER = ".agents-rules-moved"

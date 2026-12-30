@@ -154,6 +154,8 @@ The result has absolute dates and is in the language MEMORY.md already uses (Eng
 | Used by the coding-tool plugin | 9,000 characters | Its session-start hook has room for about 9,150 |
 | Any other (the bot's) | 19,000 characters | The bot's system prompt cuts MEMORY.md at 20,000 |
 
+A MEMORY.md that is over the limit already is shortened at the next opportunity (a reply of the bot, a session start of the plugin, `memclaw consolidate`), also when no day is waiting. A version accepted after five retries isn't tried again until it grows, the limit changes or a new day is merged.
+
 A vault is the plugin's once a coding tool has started a session with it: the hook then makes the `.coding-tools/` folder. If the bot and the plugin share a vault, the lower limit counts, whoever consolidates. If you stop using the plugin with a vault, delete that folder to get the higher limit back.
 
 ### Permanent Memory in the Prompt

@@ -15,22 +15,25 @@ Public:
   a query (vector + keyword, recency decay, near-duplicates dropped),
   reading the index through MemoryIndex's methods.
 - `Consolidator` (consolidation.py): distills the daily notes into
-  MEMORY.md, and is the only code that writes it; `consolidated_through`
-  tells how far it got. refs.py checks the references it writes, and lock.py
-  keeps two processes from consolidating at once.
+  MEMORY.md, and is the only code that writes it. refs.py checks the
+  references it writes, and lock.py keeps two processes from consolidating
+  at once.
+- `consolidated_through`, `memory_too_long` (vault_state.py): how far
+  consolidation got, and whether MEMORY.md must be shortened.
 - `MemoryVault` (vault.py): the notes and the index opened together, one
   method per one-off `memclaw` command (save, search, index, consolidate).
 
 Other code imports from `memclaw.memory`, not from the modules inside.
 """
 
-from .consolidation import Consolidator, consolidated_through
+from .consolidation import Consolidator
 from .index import MemoryIndex
 from .media import PdfMeta, StoredMedia
 from .notes import CLIENT_TAG, MemoryStore, split_entries
 from .project import entry_project, project_name, with_project
 from .search import HybridSearch, SearchResult
 from .vault import MemoryVault
+from .vault_state import consolidated_through, memory_too_long
 
 __all__ = [
     "CLIENT_TAG",
@@ -44,6 +47,7 @@ __all__ = [
     "StoredMedia",
     "consolidated_through",
     "entry_project",
+    "memory_too_long",
     "project_name",
     "split_entries",
     "with_project",

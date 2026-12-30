@@ -1,7 +1,7 @@
 """MEMORY.md consolidation: distill the finished days' notes into MEMORY.md.
 
 `Consolidator` is the only code that writes MEMORY.md. It owns the prompt,
-how much daily text one call gets, how long MEMORY.md may be, the dated copies in `.history/`, the
+how much daily text one call gets, the dated copies in `.history/`, the
 `meta.json` marker of what's done, and the background schedule (after a
 reply, at most one at a time, an hour's pause after a failure).
 
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import re
 import time
 from datetime import date
@@ -28,6 +27,7 @@ from .index import MemoryIndex
 from .lock import file_lock
 from .notes import MemoryStore, split_entries
 from .refs import check_references
+from .vault_state import consolidated_through, memory_limit, memory_too_long, write_meta
 
 # After a failed consolidation, wait this long before trying again rather
 # than retrying after every reply.
@@ -38,13 +38,6 @@ _HISTORY_KEEP = 60
 
 # Daily-file text sent to one consolidation call (~20k tokens).
 _CONSOLIDATION_BUDGET_CHARS = 80000
-
-# The most characters MEMORY.md may have, so whoever loads it gets all of it,
-# with some room for lines added by hand. The bot's prompt cuts it at 20,000
-# (memclaw/instructions.py); the plugin's session-start hook has room for about
-# 9,150 (memclaw/coding_tools.py).
-BOT_MEMORY_CHARS = 19_000
-PLUGIN_MEMORY_CHARS = 9_000
 
 # How often a MEMORY.md over the limit is sent back to be shortened. After
 # that, the last version is accepted.
@@ -214,33 +207,6 @@ def _check_memory_text(text: str) -> None:
     raise RuntimeError(f"Consolidation reply is not a MEMORY.md: {preview!r}")
 
 
-def _memory_limit(config: MemclawConfig) -> int:
-    """The most characters this vault's MEMORY.md may have. A vault that
-    coding tools start sessions with has their folder in it; if the bot uses
-    the same vault, the lower limit suits both."""
-    return PLUGIN_MEMORY_CHARS if config.coding_tools_dir.is_dir() else BOT_MEMORY_CHARS
-
-
-def consolidated_through(config: MemclawConfig) -> date | None:
-    """The date of the last daily file that is in MEMORY.md, if any."""
-    try:
-        return date.fromisoformat(_read_meta(config).get("consolidated_through") or "")
-    except ValueError:
-        return None
-
-
-def _meta_path(config: MemclawConfig) -> Path:
-    return config.memory_dir / "meta.json"
-
-
-def _read_meta(config: MemclawConfig) -> dict:
-    try:
-        meta = json.loads(_meta_path(config).read_text())
-    except (OSError, ValueError):  # missing or unreadable: start over
-        return {}
-    return meta if isinstance(meta, dict) else {}
-
-
 class Consolidator:
     """Distills the daily files not in MEMORY.md yet into it.
 
@@ -266,8 +232,9 @@ class Consolidator:
     # ── Running ──────────────────────────────────────────────────────
 
     async def consolidate(self, *, force: bool = False, since: date | None = None) -> bool:
-        """Distill the daily files not in MEMORY.md yet into it. Returns
-        whether MEMORY.md was rewritten.
+        """Distill the daily files not in MEMORY.md yet into it. If there are
+        none, only shorten a MEMORY.md over its limit. Returns whether
+        MEMORY.md was rewritten.
 
         *force* runs it below `consolidation_threshold`; *since* takes the
         daily files after that date instead of after the last one done.
@@ -288,32 +255,21 @@ class Consolidator:
             path for path in self._store.list_unconsolidated_files(through_before)
             if date.fromisoformat(path.stem) < today
         ]
-        if not unconsolidated:
-            return False
-        if len(unconsolidated) < self.config.memory.consolidation_threshold and not force:
-            return False
+        threshold = 1 if force else self.config.memory.consolidation_threshold
+        if not unconsolidated or len(unconsolidated) < threshold:
+            return await self._shorten_existing()
 
         daily_texts, included = self._daily_texts(unconsolidated)
         through = date.fromisoformat(included[-1].stem)
         if not daily_texts:
-            self._write_consolidated_through(through)
-            return False
+            write_meta(self.config, consolidated_through=through.isoformat())
+            return await self._shorten_existing()
 
         existing_memory = self._store.read_file(self.config.memory_file)
-        result_text = await self._merged(daily_texts, existing_memory)
-        refs = check_references(result_text, self.config.memory_dir)
-        for ref in refs.dropped:
-            logger.warning("Consolidation referenced a missing note, dropped: {r}", r=ref)
-        for ref in refs.unconfirmed:
-            logger.warning("Consolidation reference not confirmed by its note: {r}", r=ref)
-
-        if not self._replace_memory(existing_memory, refs.text):
+        merged, finished = await self._merged(daily_texts, existing_memory)
+        done = through.isoformat()
+        if not await self._save(existing_memory, merged, finished=finished, consolidated_through=done):
             return False
-        self._write_consolidated_through(through)
-        try:
-            await self._index.index_file(self.config.memory_file)
-        except Exception as exc:
-            logger.exception("Indexing MEMORY.md after consolidation failed: {exc}", exc=exc)
         remaining = len(unconsolidated) - len(included)
         logger.info(
             "Consolidation complete: {n} files → MEMORY.md (through {d}){more}",
@@ -323,18 +279,49 @@ class Consolidator:
         )
         return True
 
-    async def _merged(self, daily_texts: list[str], memory: str) -> str:
+    async def _shorten_existing(self) -> bool:
+        """Shorten MEMORY.md if it is too long, with no day to merge."""
+        if not memory_too_long(self.config):
+            return False
+        existing_memory = self._store.read_file(self.config.memory_file)
+        shorter, finished = await self._shortened(existing_memory.strip(), memory_limit(self.config))
+        if not finished and shorter == existing_memory.strip():
+            raise RuntimeError("MEMORY.md is too long and could not be shortened")
+        return await self._save(existing_memory, shorter, finished=finished)
+
+    async def _save(self, existing_memory: str, new_memory: str, *, finished: bool, **meta: str) -> bool:
+        """Check *new_memory*'s references, write it over MEMORY.md and *meta*
+        to meta.json. Returns False if MEMORY.md was edited meanwhile."""
+        refs = check_references(new_memory, self.config.memory_dir)
+        for ref in refs.dropped:
+            logger.warning("Consolidation referenced a missing note, dropped: {r}", r=ref)
+        for ref in refs.unconfirmed:
+            logger.warning("Consolidation reference not confirmed by its note: {r}", r=ref)
+
+        if not self._replace_memory(existing_memory, refs.text):
+            return False
+        limit, length = memory_limit(self.config), len(refs.text.strip())
+        write_meta(self.config, accepted_too_long=[limit, length] if finished and length > limit else None, **meta)
+        try:
+            await self._index.index_file(self.config.memory_file)
+        except Exception as exc:
+            logger.exception("Indexing MEMORY.md after consolidation failed: {exc}", exc=exc)
+        return True
+
+    async def _merged(self, daily_texts: list[str], memory: str) -> tuple[str, bool]:
         """*memory* with the daily texts merged in, one after the other, then
-        shortened to this vault's limit."""
-        limit = _memory_limit(self.config)
+        `_shortened` to this vault's limit."""
+        limit = memory_limit(self.config)
         for daily_text in daily_texts:
             memory = await self._rewritten(self._message(date.today(), daily_text, memory), limit)
         return await self._shortened(memory, limit)
 
-    async def _shortened(self, memory: str, limit: int) -> str:
+    async def _shortened(self, memory: str, limit: int) -> tuple[str, bool]:
         """*memory*, sent back to the model until it is within *limit*, at
         most `_MAX_SHORTENINGS` times. The last version counts, even if it is
-        still too long: a long MEMORY.md is better than an outdated one."""
+        still too long: a long MEMORY.md is better than an outdated one. Also
+        returns whether it finished: False if a call failed before that."""
+        finished = True
         for attempt in range(1, _MAX_SHORTENINGS + 1):
             if len(memory) <= limit:
                 break
@@ -350,10 +337,11 @@ class Consolidator:
                 memory = await self._rewritten(message, limit)
             except Exception as exc:  # the days are merged in: don't lose that
                 logger.exception("Shortening MEMORY.md failed, keeping the last version: {exc}", exc=exc)
+                finished = False
                 break
         log = logger.info if len(memory) <= limit else logger.warning
         log("The new MEMORY.md is {n} characters, the limit is {m}", n=len(memory), m=limit)
-        return memory
+        return memory, finished
 
     async def _rewritten(self, message: str, limit: int) -> str:
         """The MEMORY.md the model answers *message* with."""
@@ -460,13 +448,3 @@ class Consolidator:
         added_since = current[len(existing_memory):]
         self.config.memory_file.write_text(new_memory.rstrip("\n") + "\n" + added_since)
         return True
-
-    # ── The marker (meta.json) ───────────────────────────────────────
-
-    def _write_consolidated_through(self, through: date) -> None:
-        meta = _read_meta(self.config)
-        meta["consolidated_through"] = through.isoformat()
-        path = _meta_path(self.config)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta, indent=2))
-        tmp.replace(path)

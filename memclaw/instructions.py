@@ -107,7 +107,7 @@ finds anything else.
 """
 
 # Consolidation keeps MEMORY.md below this (BOT_MEMORY_CHARS in
-# memclaw/memory/consolidation.py); the cap only guards against a runaway file.
+# memclaw/memory/vault_state.py); the cap only guards against a runaway file.
 _MEMORY_PROMPT_CHARS = 20000
 
 

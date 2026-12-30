@@ -17,7 +17,7 @@ import pytest
 from memclaw import coding_tools
 from memclaw.config import MemclawConfig
 from memclaw.memory import MemoryStore
-from memclaw.memory.consolidation import PLUGIN_MEMORY_CHARS
+from memclaw.memory.vault_state import PLUGIN_MEMORY_CHARS
 
 ROOT = Path(__file__).parent.parent
 TODAY = date.today()
@@ -187,6 +187,20 @@ def test_a_finished_day_is_consolidated_with_the_tools_own_login(vault, hook, st
     _note(vault, YESTERDAY, "a note")
     hook("memory", tool=tool)
     assert started == [["/bin/memclaw", "--memory-dir", str(vault.memory_dir), "consolidate", "--using", using]]
+
+
+def test_an_overview_too_long_is_shortened_with_no_day_waiting(vault, hook, started):
+    _note(vault, YESTERDAY, "merged")
+    _consolidated(vault, YESTERDAY)
+    vault.memory_file.write_text("x" * PLUGIN_MEMORY_CHARS + "\n")
+    hook("memory")
+    assert started == []
+
+    vault.memory_file.write_text("x" * (PLUGIN_MEMORY_CHARS + 1))
+    hook("memory")
+    hook("memory")
+    [command] = started
+    assert command[-3:] == ["consolidate", "--using", "claude"]
 
 
 def test_consolidation_starts_at_most_once_an_hour(vault, hook, started):
