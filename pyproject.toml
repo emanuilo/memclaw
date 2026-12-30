@@ -298,6 +298,7 @@ protected_modules = [
     "memclaw.memory.refs",
     "memclaw.memory.search",
     "memclaw.memory.vault",
+    "memclaw.memory.vault_state",
 ]
 allowed_importers = ["memclaw.memory"]
 
@@ -317,8 +318,8 @@ layers = [
     # Splitting a note into chunks, used by index; the photos and PDFs kept
     # from chat, in the index's database (index.media). Independent.
     # Locks between processes, for the index and consolidation. The project
-    # an entry is about.
-    "chunking | media | lock | project",
+    # an entry is about. MEMORY.md's size limit and how far consolidation got.
+    "chunking | media | lock | project | vault_state",
 ]
 # A new module inside memclaw.memory must be placed in a layer above.
 exhaustive = true

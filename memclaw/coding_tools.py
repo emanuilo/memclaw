@@ -9,8 +9,8 @@ and saving. A hook answers on stdout with text for the agent's context:
 - save-line: the one line that asks the agent to save. Also when a session is
   resumed or forked, which has the rest in its context already.
 
-The session start also consolidates finished days in the background, with
-`memclaw consolidate`: MEMORY.md must keep up when no bot runs.
+The session start also consolidates finished days in the background (and
+shortens a MEMORY.md that is too long), with `memclaw consolidate`: MEMORY.md must keep up when no bot runs.
 
 A command of its own, because a hook makes the user wait: `memclaw` loads the
 bots and SDKs first. For the same reason, memclaw.memory is only imported by
@@ -34,7 +34,8 @@ from loguru import logger
 from .config import MemclawConfig, claude_code_folder, own_environment, reload_env_file
 
 # Below the 10,000 characters after which Claude Code shows the agent only a
-# preview. Consolidation aims for about 6,000 characters of MEMORY.md.
+# preview. Consolidation keeps MEMORY.md short enough to fit whole
+# (PLUGIN_MEMORY_CHARS in memclaw/memory/vault_state.py).
 _MAX_CONTEXT_CHARS = 9_500
 
 # One long note must not push out the others.
@@ -177,10 +178,17 @@ def _waiting_notes(config: MemclawConfig) -> list[Path]:
 
 
 def _start_consolidation(config: MemclawConfig, tool: str) -> None:
-    """Consolidate finished days in a process that outlives the session."""
-    if not any(date.fromisoformat(path.stem) < date.today() for path in _waiting_notes(config)):
+    """Consolidate finished days, or shorten a MEMORY.md that is too long, in
+    a process that outlives the session."""
+    from .memory import memory_too_long
+
+    # Made even if there is nothing to do: it tells whoever consolidates this
+    # vault next, such as the bot, that MEMORY.md must fit into a hook.
+    config.coding_tools_dir.mkdir(exist_ok=True)
+    day_waits = any(date.fromisoformat(path.stem) < date.today() for path in _waiting_notes(config))
+    if not day_waits and not memory_too_long(config):
         return
-    log = _state_dir(config) / "consolidation.log"
+    log = config.coding_tools_dir / "consolidation.log"
     if log.exists() and time.time() - log.stat().st_mtime < _CONSOLIDATION_PAUSE_S:
         return
     command = [
@@ -192,12 +200,6 @@ def _start_consolidation(config: MemclawConfig, tool: str) -> None:
             command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
             cwd=config.memory_dir, env=own_environment(), start_new_session=True,
         )
-
-
-def _state_dir(config: MemclawConfig) -> Path:
-    folder = config.memory_dir / ".coding-tools"
-    folder.mkdir(exist_ok=True)
-    return folder
 
 
 _EVENTS: dict[str, Callable[[MemclawConfig, _Session], str]] = {

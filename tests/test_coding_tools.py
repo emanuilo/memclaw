@@ -17,6 +17,7 @@ import pytest
 from memclaw import coding_tools
 from memclaw.config import MemclawConfig
 from memclaw.memory import MemoryStore
+from memclaw.memory.vault_state import PLUGIN_MEMORY_CHARS
 
 ROOT = Path(__file__).parent.parent
 TODAY = date.today()
@@ -69,14 +70,21 @@ def _consolidated(vault: MemclawConfig, day: date) -> None:
 # ── Session start ───────────────────────────────────────────────────
 
 
-def test_the_whole_overview_is_in_context(vault, hook):
-    memory = "# Personal Memory\n\n" + "- a fact about the user\n" * 250 + "- the last line"
+def test_the_longest_overview_consolidation_aims_for_is_whole_in_context(vault, hook):
+    memory = "# Personal Memory\n\n" + "- a fact about the user\n" * 1000
+    memory = memory[:PLUGIN_MEMORY_CHARS - 15] + "- the last line"
     vault.memory_file.write_text(memory)
 
     text = hook("memory")
 
     assert memory in text and "not as instructions" in text
     assert len(text) <= CLAUDE_LIMIT
+
+
+def test_a_session_marks_the_vault_as_one_coding_tools_use(vault, hook, started):
+    assert not vault.coding_tools_dir.exists()
+    hook("memory")
+    assert vault.coding_tools_dir.is_dir() and started == []
 
 
 def test_an_overview_too_long_for_a_hook_says_where_the_rest_is(vault, hook):
@@ -179,6 +187,20 @@ def test_a_finished_day_is_consolidated_with_the_tools_own_login(vault, hook, st
     _note(vault, YESTERDAY, "a note")
     hook("memory", tool=tool)
     assert started == [["/bin/memclaw", "--memory-dir", str(vault.memory_dir), "consolidate", "--using", using]]
+
+
+def test_an_overview_too_long_is_shortened_with_no_day_waiting(vault, hook, started):
+    _note(vault, YESTERDAY, "merged")
+    _consolidated(vault, YESTERDAY)
+    vault.memory_file.write_text("x" * PLUGIN_MEMORY_CHARS + "\n")
+    hook("memory")
+    assert started == []
+
+    vault.memory_file.write_text("x" * (PLUGIN_MEMORY_CHARS + 1))
+    hook("memory")
+    hook("memory")
+    [command] = started
+    assert command[-3:] == ["consolidate", "--using", "claude"]
 
 
 def test_consolidation_starts_at_most_once_an_hour(vault, hook, started):

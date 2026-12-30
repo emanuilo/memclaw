@@ -16,6 +16,7 @@ from memclaw.instructions import (
 )
 from memclaw.agent_file import ensure_agent_file
 from memclaw.defaults import default_agent_file
+from memclaw.memory.vault_state import BOT_MEMORY_CHARS
 
 DATA = Path(__file__).parent / "fixtures"
 MARKER = ".agents-rules-moved"
@@ -34,6 +35,10 @@ class TestPermanentMemoryPrompt:
     def test_small_memory_included_in_full(self, cfg: MemclawConfig):
         cfg.memory_file.write_text("## Key Facts\n\n- I like Python")
         assert load_permanent_memory(cfg) == "## Key Facts\n\n- I like Python"
+
+    def test_the_longest_memory_consolidation_aims_for_is_whole(self, cfg: MemclawConfig):
+        cfg.memory_file.write_text("x" * BOT_MEMORY_CHARS)
+        assert load_permanent_memory(cfg) == "x" * BOT_MEMORY_CHARS
 
     def test_runaway_memory_is_truncated(self, cfg: MemclawConfig):
         cfg.memory_file.write_text("x" * (_MEMORY_PROMPT_CHARS + 100))
