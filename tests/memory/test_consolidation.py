@@ -497,7 +497,7 @@ class TestSizeLimit:
 
     @pytest.mark.parametrize("day_waits", [True, False])
     @pytest.mark.asyncio
-    async def test_an_accepted_long_version_is_tried_again_only_once_it_grows(
+    async def test_an_accepted_long_version_is_tried_again_only_once_it_changes(
         self, cfg, fake_backend, consolidator, replies, limit, day_waits,
     ):
         """The bot checks after every reply: that must not cost five calls each time."""
@@ -532,6 +532,41 @@ class TestSizeLimit:
         assert fake_backend.mock.await_count == 1
         assert cfg.memory_file.read_text() == _memory_of(limit + 900)
         assert not (cfg.memory_dir / ".history").exists()
+
+    @pytest.mark.asyncio
+    async def test_a_partly_failed_shortening_is_kept_and_waits_an_hour(
+        self, cfg, fake_backend, consolidator, replies, limit,
+    ):
+        self._nothing_waits(cfg, _memory_of(limit + 900))
+        replies(_memory_of(limit + 300), RuntimeError("rate limited"))
+        for _ in range(2):
+            consolidator.schedule()
+            await consolidator._task
+        assert fake_backend.mock.await_count == 2
+        assert cfg.memory_file.read_text() == _memory_of(limit + 300) + "\n"
+
+        consolidator._retry_at = time.monotonic() - 1  # the hour has passed
+        replies(VALID)
+        consolidator.schedule()
+        await consolidator._task
+        assert cfg.memory_file.read_text() == VALID
+
+    @pytest.mark.asyncio
+    async def test_a_coding_tool_starting_during_a_run_still_gets_its_limit(
+        self, cfg, fake_backend, consolidator, monkeypatch,
+    ):
+        _daily(cfg, date(2025, 3, 1), "note")
+        answers = iter([_memory_of(PLUGIN_MEMORY_CHARS + 6000), VALID])
+
+        async def one_shot(**kwargs):
+            cfg.coding_tools_dir.mkdir(exist_ok=True)  # a session starts meanwhile
+            return next(answers)
+
+        monkeypatch.setattr(fake_backend, "run_one_shot", one_shot)
+        assert await consolidator.consolidate()
+        assert len(cfg.memory_file.read_text()) > PLUGIN_MEMORY_CHARS
+        assert await consolidator.consolidate()
+        assert cfg.memory_file.read_text() == VALID
 
     @pytest.mark.asyncio
     async def test_a_day_sent_in_parts_is_shortened_once_at_the_end(self, cfg, fake_backend, consolidator, replies):

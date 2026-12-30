@@ -27,7 +27,7 @@ from .index import MemoryIndex
 from .lock import file_lock
 from .notes import MemoryStore, split_entries
 from .refs import check_references
-from .vault_state import consolidated_through, memory_limit, memory_too_long, write_meta
+from .vault_state import accepted_version, consolidated_through, memory_limit, memory_too_long, write_meta
 
 # After a failed consolidation, wait this long before trying again rather
 # than retrying after every reply.
@@ -266,9 +266,8 @@ class Consolidator:
             return await self._shorten_existing()
 
         existing_memory = self._store.read_file(self.config.memory_file)
-        merged, finished = await self._merged(daily_texts, existing_memory)
-        done = through.isoformat()
-        if not await self._save(existing_memory, merged, finished=finished, consolidated_through=done):
+        merged, tried = await self._merged(daily_texts, existing_memory, memory_limit(self.config))
+        if not await self._save(existing_memory, merged, tried=tried, consolidated_through=through.isoformat()):
             return False
         remaining = len(unconsolidated) - len(included)
         logger.info(
@@ -284,14 +283,17 @@ class Consolidator:
         if not memory_too_long(self.config):
             return False
         existing_memory = self._store.read_file(self.config.memory_file)
-        shorter, finished = await self._shortened(existing_memory.strip(), memory_limit(self.config))
-        if not finished and shorter == existing_memory.strip():
-            raise RuntimeError("MEMORY.md is too long and could not be shortened")
-        return await self._save(existing_memory, shorter, finished=finished)
+        shorter, tried = await self._shortened(existing_memory.strip(), memory_limit(self.config))
+        saved = False
+        if tried or shorter != existing_memory.strip():
+            saved = await self._save(existing_memory, shorter, tried=tried)
+        if not tried:  # like any failed call: the background run waits an hour
+            raise RuntimeError("MEMORY.md is too long and shortening it failed")
+        return saved
 
-    async def _save(self, existing_memory: str, new_memory: str, *, finished: bool, **meta: str) -> bool:
+    async def _save(self, existing_memory: str, new_memory: str, *, tried: int | None, **meta: str) -> bool:
         """Check *new_memory*'s references, write it over MEMORY.md and *meta*
-        to meta.json. Returns False if MEMORY.md was edited meanwhile."""
+        to meta.json. *tried* is what `_shortened` returned with it. Returns False if MEMORY.md was edited meanwhile."""
         refs = check_references(new_memory, self.config.memory_dir)
         for ref in refs.dropped:
             logger.warning("Consolidation referenced a missing note, dropped: {r}", r=ref)
@@ -300,28 +302,29 @@ class Consolidator:
 
         if not self._replace_memory(existing_memory, refs.text):
             return False
-        limit, length = memory_limit(self.config), len(refs.text.strip())
-        write_meta(self.config, accepted_too_long=[limit, length] if finished and length > limit else None, **meta)
+        accepted = None
+        if tried is not None and len(refs.text.strip()) > tried:
+            accepted = accepted_version(refs.text, tried)
+        write_meta(self.config, accepted_too_long=accepted, **meta)
         try:
             await self._index.index_file(self.config.memory_file)
         except Exception as exc:
             logger.exception("Indexing MEMORY.md after consolidation failed: {exc}", exc=exc)
         return True
 
-    async def _merged(self, daily_texts: list[str], memory: str) -> tuple[str, bool]:
+    async def _merged(self, daily_texts: list[str], memory: str, limit: int) -> tuple[str, int | None]:
         """*memory* with the daily texts merged in, one after the other, then
-        `_shortened` to this vault's limit."""
-        limit = memory_limit(self.config)
+        `_shortened`."""
         for daily_text in daily_texts:
             memory = await self._rewritten(self._message(date.today(), daily_text, memory), limit)
         return await self._shortened(memory, limit)
 
-    async def _shortened(self, memory: str, limit: int) -> tuple[str, bool]:
+    async def _shortened(self, memory: str, limit: int) -> tuple[str, int | None]:
         """*memory*, sent back to the model until it is within *limit*, at
         most `_MAX_SHORTENINGS` times. The last version counts, even if it is
         still too long: a long MEMORY.md is better than an outdated one. Also
-        returns whether it finished: False if a call failed before that."""
-        finished = True
+        returns the limit it was tried at, or None if a call failed."""
+        tried: int | None = limit
         for attempt in range(1, _MAX_SHORTENINGS + 1):
             if len(memory) <= limit:
                 break
@@ -337,11 +340,11 @@ class Consolidator:
                 memory = await self._rewritten(message, limit)
             except Exception as exc:  # the days are merged in: don't lose that
                 logger.exception("Shortening MEMORY.md failed, keeping the last version: {exc}", exc=exc)
-                finished = False
+                tried = None
                 break
         log = logger.info if len(memory) <= limit else logger.warning
         log("The new MEMORY.md is {n} characters, the limit is {m}", n=len(memory), m=limit)
-        return memory, finished
+        return memory, tried
 
     async def _rewritten(self, message: str, limit: int) -> str:
         """The MEMORY.md the model answers *message* with."""

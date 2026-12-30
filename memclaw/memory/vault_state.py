@@ -7,6 +7,7 @@ whether there is something to do.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -31,13 +32,19 @@ def memory_limit(config: MemclawConfig) -> int:
 def memory_too_long(config: MemclawConfig) -> bool:
     """Whether MEMORY.md is over this vault's limit and should be shortened,
     also when no day is waiting. Not if the model already had all its tries at
-    this limit: that version is accepted unless it grows."""
+    this limit: that version is accepted until it changes."""
     if not config.memory_file.exists():
         return False
-    limit = memory_limit(config)
-    accepted_limit, accepted_chars = _read_meta(config).get("accepted_too_long") or (0, 0)
-    allowed = max(limit, accepted_chars) if accepted_limit == limit else limit
-    return len(config.memory_file.read_text(errors="replace").strip()) > allowed
+    memory, limit = config.memory_file.read_text(errors="replace"), memory_limit(config)
+    if len(memory.strip()) <= limit:
+        return False
+    return _read_meta(config).get("accepted_too_long") != accepted_version(memory, limit)
+
+
+def accepted_version(memory: str, limit: int) -> str:
+    """What meta.json's `accepted_too_long` holds for a *memory* that stayed
+    over *limit*."""
+    return f"{limit}:{hashlib.sha256(memory.strip().encode()).hexdigest()[:16]}"
 
 
 def consolidated_through(config: MemclawConfig) -> date | None:
@@ -60,7 +67,7 @@ def _read_meta(config: MemclawConfig) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
-def write_meta(config: MemclawConfig, **values: str | list[int] | None) -> None:
+def write_meta(config: MemclawConfig, **values: str | None) -> None:
     """Set *values* in meta.json; None removes one."""
     meta = {k: v for k, v in (_read_meta(config) | values).items() if v is not None}
     path = _meta_path(config)
